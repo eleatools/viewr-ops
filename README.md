@@ -64,11 +64,16 @@ if bar.changed() {
 
 `Timeline` and `LineChart` say `moved` in their response for the same purpose. `Stream` follows by itself.
 
-## Example
+## Examples
 
-    cargo run --example activity
+    cargo run --example metrics
 
-[`activity`](examples/activity.rs) shows the bar over live events, over a night when the clocks change and over memory, and the colours for data in every palette.
+- [`metrics`](examples/metrics.rs): a live system, with charts of its load, its processes and what its services say.
+- [`investigation`](examples/investigation.rs): what happened in a week in which someone guessed a password.
+- [`packets`](examples/packets.rs): a list of packets, the parts of the chosen one, and its bytes.
+- [`activity`](examples/activity.rs): the bar over live events, over a night when the clocks change and over memory, and the colours for data in every palette.
+
+All of their data is made up.
 
 ## Where it runs
 
