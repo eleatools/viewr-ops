@@ -1,0 +1,48 @@
+name: release
+
+# A tag such as v0.2.0 publishes that version on crates.io, once it is approved in the `release` environment.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: The tag, Cargo.toml and the changelog name one version, which is on main
+        run: |
+          version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[0].version')
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME and Cargo.toml says $version"; exit 1; }
+          grep -qF "## $version (" CHANGELOG.md || { echo "::error::The changelog has no $version"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::The tag is not on main"; exit 1; }
+      - run: cargo test --locked
+      - run: cargo publish --locked --dry-run
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      # Proves to crates.io which workflow this is, in place of a stored token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # Built by `verify` already. Building here would run the code of dependencies beside the token.
+      - run: cargo publish --locked --no-verify
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

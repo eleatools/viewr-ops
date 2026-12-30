@@ -1,0 +1,24 @@
+[package]
+name = "viewr-ops"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Views for egui that show what happened and when, over time or over positions such as addresses"
+repository = "https://github.com/eleatools/viewr-ops"
+readme = "README.md"
+keywords = ["egui", "gui", "events", "logs", "viewr"]
+categories = ["gui", "visualization"]
+exclude = [".github"]
+
+[dependencies]
+# Without its fonts: whether to bundle them is for the app to say.
+viewr = { version = "0.2", default-features = false }
+
+[dev-dependencies]
+eframe = "0.38"
+viewr = { version = "0.2", features = ["fonts"] }
+
+# Interfaces are slow to use without any optimisation.
+[profile.dev]
+opt-level = 1
