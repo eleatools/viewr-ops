@@ -1,6 +1,6 @@
 # viewr-ops
 
-viewr-ops is a set of views for [egui](https://github.com/emilk/egui), the Rust GUI library, that show what happened and when. They are drawn in the themes of [viewr](https://github.com/eleatools/viewr), and look at home beside its components.
+viewr-ops is a set of views for [egui](https://github.com/emilk/egui), the Rust GUI library, that show what happened, when, and what was involved. They are drawn in the themes of [viewr](https://github.com/eleatools/viewr), and look at home beside its components.
 
 ```rust
 // How much happened when. Dragging on it chooses a range, which your app keeps.
@@ -33,6 +33,8 @@ viewr-ops = "0.1"
 - **`Stream`**: lines that keep coming, such as those of a log. It follows the newest until the user looks at something else.
 - **`TreeTable`**: a table whose rows are inside each other, such as processes under those that started them.
 - **`HexView`**: the bytes of a file, of memory or of a packet, with named regions.
+- **`Matrix`**: how much there is for each row and column, as colours, such as failed logins by day and hour.
+- **`Graph`**: things and the links between them, such as which host talks to which.
 
 Each works on its own. To make some of them move together, give them the same range, and to show the same choice in several, give them the same selection.
 

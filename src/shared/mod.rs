@@ -14,6 +14,7 @@ pub(crate) mod zoom;
 pub use axis::Axis;
 pub(crate) use axis::{MILLISECOND, grouped, number};
 pub use colors::DataColors;
+pub(crate) use colors::readable_on;
 pub(crate) use find::find;
 pub(crate) use levels::{Fold, Levels};
 pub(crate) use ruler::Ruler;

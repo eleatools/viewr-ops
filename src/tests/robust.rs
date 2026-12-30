@@ -47,9 +47,11 @@ struct Kept {
     row: Option<usize>,
     closed: std::collections::BTreeSet<usize>,
     bytes: Option<Span>,
+    cell: Option<(usize, usize)>,
+    node: Option<usize>,
 }
 
-const VIEWS: usize = 6;
+const VIEWS: usize = 8;
 
 /// Draws one of the views with difficult data, in this height if there is one.
 fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn Fn() -> Axis<'static>, kept: &mut Kept) {
@@ -102,10 +104,20 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
                 row.text("one more than there are columns");
             });
         }
-        _ => {
+        5 => {
             let regions: Vec<_> = PLACES.windows(2).map(|p| Region::new(Span::new(p[0], p[1]), name(1))).collect();
             let hex = HexView::new(count as u64, |i| (i % 3 > 0).then_some(i as u8)).start(u64::MAX - count as u64 / 2);
             _ = sized!(hex).regions(&regions).select(&mut kept.bytes).show(ui);
+        }
+        6 => {
+            let side = count.min(300);
+            let matrix = Matrix::new(side, side, |row, column| AMOUNTS[(row + column) % n]).rows(name).columns(name);
+            _ = sized!(matrix).select(&mut kept.cell).show(ui);
+        }
+        _ => {
+            let nodes = count.min(60);
+            let graph = Graph::new(nodes, name).links(count.min(100), |i| (i % 7, i * 3)).kinds(&NAMES, |i| i * 5).status(status);
+            _ = sized!(graph).link_text(name).link_status(status).select(&mut kept.node).show(ui);
         }
     }
 }
@@ -184,6 +196,8 @@ fn what_is_chosen_need_not_be_there() {
             row: Some(far),
             closed: [far, 0, 2].into(),
             bytes: Some(Span::new(i128::MIN, i128::MAX)),
+            cell: Some((far, far)),
+            node: Some(far),
         };
         for (i, count) in [100, 100, 0, 3].into_iter().enumerate() {
             check(&frame(&ctx, i as f64, vec![], |ui| draw(ui, view, count, None, &Axis::clock, &mut kept)), "far away");
@@ -229,7 +243,8 @@ fn every_style_and_palette_draws() {
         for palette in Palette::ALL {
             let ctx = with(Theme::new(style.clone(), palette));
             for view in 0..VIEWS {
-                let mut kept = Kept { event: Some(3), line: Some(3), row: Some(3), ..Default::default() };
+                let mut kept =
+                    Kept { event: Some(3), line: Some(3), row: Some(3), cell: Some((3, 3)), node: Some(3), ..Default::default() };
                 let shapes = frame(&ctx, view as f64, vec![], |ui| draw(ui, view, 20, None, &Axis::clock, &mut kept));
                 assert!(!shapes.is_empty());
             }

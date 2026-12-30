@@ -1,4 +1,4 @@
-//! Views for [egui](viewr::egui) that show what happened and when, drawn in the themes of [viewr].
+//! Views for [egui](viewr::egui) that show what happened, when, and what was involved, drawn in the themes of [viewr].
 //!
 //! ```no_run
 //! use viewr_ops::{ActivityBar, Axis, Span};
@@ -17,6 +17,8 @@
 //! - [`Stream`]: lines that keep coming, such as those of a log.
 //! - [`TreeTable`]: a table whose rows are inside each other, such as processes.
 //! - [`HexView`]: the bytes of a file, of memory or of a packet.
+//! - [`Matrix`]: how much there is for each row and column, as colours.
+//! - [`Graph`]: things and the links between them.
 //!
 //! # Your app keeps the data
 //!
@@ -52,8 +54,8 @@ mod views;
 pub use shared::{Axis, DataColors, Span};
 pub use viewr;
 pub use views::{
-    ActivityBar, Events, Extremes, HexView, Lane, Line, LineChart, LineChartResponse, Link, Region, Stream, Threshold, Timeline,
-    TimelineResponse, TreeRow, TreeTable, TreeTableResponse, ViewResponse,
+    ActivityBar, Events, Extremes, Graph, HexView, Lane, Line, LineChart, LineChartResponse, Link, Matrix, Region, Stream, Threshold,
+    Timeline, TimelineResponse, TreeRow, TreeTable, TreeTableResponse, ViewResponse,
 };
 
 #[cfg(test)]

@@ -144,6 +144,11 @@ fn linear(c: Color32) -> [f32; 3] {
     })
 }
 
+/// Whichever of the text and the background of a theme is easier to read on a colour.
+pub(crate) fn readable_on(palette: &Palette, color: Color32) -> Color32 {
+    if contrast(palette.text, color) >= contrast(palette.bg, color) { palette.text } else { palette.bg }
+}
+
 /// Contrast between two opaque colours as WCAG defines it, from 1 to 21.
 pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
     let light = |c| {

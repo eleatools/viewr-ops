@@ -35,15 +35,21 @@ macro_rules! view {
 }
 
 mod activity_bar;
+mod graph;
 mod hex_view;
 mod line_chart;
+mod matrix;
 mod stream;
 mod timeline;
 mod tree_table;
 
 pub use activity_bar::ActivityBar;
+pub use graph::Graph;
+#[cfg(test)]
+pub(crate) use graph::{LINKED, placed};
 pub use hex_view::{HexView, Region};
 pub use line_chart::{Extremes, Line, LineChart, LineChartResponse, Threshold};
+pub use matrix::Matrix;
 pub use stream::Stream;
 pub use timeline::{Events, Lane, Link, Timeline, TimelineResponse};
 pub use tree_table::{TreeRow, TreeTable, TreeTableResponse};

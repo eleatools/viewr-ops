@@ -3,8 +3,10 @@
 mod activity_bar;
 mod axis;
 mod colors;
+mod graph;
 mod hex_view;
 mod line_chart;
+mod matrix;
 mod robust;
 mod span;
 mod stream;
