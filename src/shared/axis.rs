@@ -226,6 +226,11 @@ impl<'a> Axis<'a> {
         }
     }
 
+    /// The date and the zone of a clock at a moment.
+    pub(crate) fn day(&self, at: i128) -> Option<String> {
+        self.caption(Span::moment(at), 1, false)
+    }
+
     /// The room to leave around a single value, which says nothing about how much belongs beside it.
     pub(crate) fn around(&self) -> u128 {
         match self.kind {

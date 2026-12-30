@@ -4,7 +4,7 @@
 use super::draw::scaled;
 use viewr::{
     Theme,
-    egui::{Id, Rect, Sense, Ui, lerp, remap_clamp},
+    egui::{Id, Key, Modifiers, Rect, Sense, Ui, lerp, remap_clamp},
 };
 
 /// The width of a bar and of the room it has, and the least length of its handle.
@@ -94,4 +94,34 @@ pub(crate) fn reveal(at: &mut f64, extent: Extent, from: f64, to: f64) {
         *at = (to - extent.seen).min(from);
     }
     *at = at.clamp(0.0, extent.furthest());
+}
+
+/// Where the keys that move through a list go to from a row, or nowhere when none was pressed. The arrows, Page Up, Page Down, Home and
+/// End are the same on every keyboard.
+pub(crate) fn walk(ui: &Ui, now: Option<usize>, count: usize, page: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    ui.input_mut(|i| {
+        let mut to = now;
+        let mut moved = false;
+        for (key, forward, by) in [
+            (Key::ArrowDown, true, 1),
+            (Key::ArrowUp, false, 1),
+            (Key::PageDown, true, page.max(1)),
+            (Key::PageUp, false, page.max(1)),
+            (Key::End, true, count),
+            (Key::Home, false, count),
+        ] {
+            for _ in 0..i.count_and_consume_key(Modifiers::NONE, key) {
+                to = Some(match to {
+                    Some(at) if forward => at.saturating_add(by).min(last),
+                    Some(at) => at.saturating_sub(by),
+                    // The first press goes to an end.
+                    None if key == Key::End => last,
+                    None => 0,
+                });
+                moved = true;
+            }
+        }
+        to.filter(|_| moved)
+    })
 }

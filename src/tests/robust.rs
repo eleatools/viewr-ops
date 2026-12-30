@@ -43,9 +43,13 @@ struct Kept {
     range: Option<Span>,
     event: Option<usize>,
     moment: Option<i128>,
+    line: Option<usize>,
+    row: Option<usize>,
+    closed: std::collections::BTreeSet<usize>,
+    bytes: Option<Span>,
 }
 
-const VIEWS: usize = 3;
+const VIEWS: usize = 6;
 
 /// Draws one of the views with difficult data, in this height if there is one.
 fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn Fn() -> Axis<'static>, kept: &mut Kept) {
@@ -77,12 +81,31 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             let links: Vec<_> = (0..20).map(|i| Link::new((i % 3, i * 3), (i % 2, i * 7))).collect();
             _ = sized!(Timeline::new(&lanes)).axis(axis()).links(&links).range(&mut kept.range).select(&mut kept.event).show(ui);
         }
-        _ => {
+        2 => {
             let extremes = Extremes::new(count / 2, |i| AMOUNTS[i % n]);
             let line = || Line::new(name(4), count, |i| (place(i), AMOUNTS[i % n]));
             let lines = [line().extremes(&extremes), line().gap(5), Line::new("", 1, |_| (0, f64::MAX))];
             let limits = AMOUNTS.map(|v| Threshold::new(v, name(1)));
             _ = sized!(LineChart::new(&lines)).axis(axis()).thresholds(&limits).range(&mut kept.range).select(&mut kept.moment).show(ui);
+        }
+        3 => {
+            let stream = Stream::new(count, name).at(axis(), place).source(name).status(status).range(kept.range);
+            _ = sized!(stream).select(&mut kept.line).show(ui);
+        }
+        4 => {
+            let columns = [viewr::Column::new(name(1)), viewr::Column::new(name(4)).right()];
+            // Depths that jump, and start anywhere.
+            let tree = TreeTable::new(&columns, count, |i| [3, 0, 7, 1, usize::MAX, 2][i % 6]);
+            _ = sized!(tree).select(&mut kept.row).closed(&mut kept.closed).show(ui, |row| {
+                row.text(name(row.index()));
+                row.cell(|ui| ui.label(name(4)));
+                row.text("one more than there are columns");
+            });
+        }
+        _ => {
+            let regions: Vec<_> = PLACES.windows(2).map(|p| Region::new(Span::new(p[0], p[1]), name(1))).collect();
+            let hex = HexView::new(count as u64, |i| (i % 3 > 0).then_some(i as u8)).start(u64::MAX - count as u64 / 2);
+            _ = sized!(hex).regions(&regions).select(&mut kept.bytes).show(ui);
         }
     }
 }
@@ -153,7 +176,15 @@ fn what_is_chosen_need_not_be_there() {
     for view in 0..VIEWS {
         let ctx = with(Theme::default());
         let far = usize::MAX;
-        let mut kept = Kept { range: Some(Span::new(i128::MIN, i128::MIN + 1)), event: Some(far), moment: Some(i128::MAX) };
+        let mut kept = Kept {
+            range: Some(Span::new(i128::MIN, i128::MIN + 1)),
+            event: Some(far),
+            moment: Some(i128::MAX),
+            line: Some(far),
+            row: Some(far),
+            closed: [far, 0, 2].into(),
+            bytes: Some(Span::new(i128::MIN, i128::MAX)),
+        };
         for (i, count) in [100, 100, 0, 3].into_iter().enumerate() {
             check(&frame(&ctx, i as f64, vec![], |ui| draw(ui, view, count, None, &Axis::clock, &mut kept)), "far away");
         }
@@ -198,7 +229,7 @@ fn every_style_and_palette_draws() {
         for palette in Palette::ALL {
             let ctx = with(Theme::new(style.clone(), palette));
             for view in 0..VIEWS {
-                let mut kept = Kept { event: Some(3), ..Default::default() };
+                let mut kept = Kept { event: Some(3), line: Some(3), row: Some(3), ..Default::default() };
                 let shapes = frame(&ctx, view as f64, vec![], |ui| draw(ui, view, 20, None, &Axis::clock, &mut kept));
                 assert!(!shapes.is_empty());
             }

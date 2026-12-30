@@ -30,6 +30,9 @@ viewr-ops = "0.1"
 - **`ActivityBar`**: how much happened when, as a thin strip to choose a range on.
 - **`Timeline`**: events in lanes, as bars and marks, with arrows for what led to what. Events that share a pixel are drawn as one mark in the colour of the most serious.
 - **`LineChart`**: values over time, with thresholds and gaps. A short peak is seen however far out you zoom.
+- **`Stream`**: lines that keep coming, such as those of a log. It follows the newest until the user looks at something else.
+- **`TreeTable`**: a table whose rows are inside each other, such as processes under those that started them.
+- **`HexView`**: the bytes of a file, of memory or of a packet, with named regions.
 
 Each works on its own. To make some of them move together, give them the same range, and to show the same choice in several, give them the same selection.
 
@@ -57,7 +60,7 @@ if bar.changed() {
 }
 ```
 
-`Timeline` and `LineChart` say `moved` in their response for the same purpose.
+`Timeline` and `LineChart` say `moved` in their response for the same purpose. `Stream` follows by itself.
 
 ## Example
 

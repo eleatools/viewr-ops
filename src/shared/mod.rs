@@ -3,6 +3,7 @@
 mod axis;
 mod colors;
 pub(crate) mod draw;
+mod find;
 mod levels;
 mod ruler;
 mod scale;
@@ -11,8 +12,9 @@ mod span;
 pub(crate) mod zoom;
 
 pub use axis::Axis;
-pub(crate) use axis::{grouped, number};
+pub(crate) use axis::{MILLISECOND, grouped, number};
 pub use colors::DataColors;
+pub(crate) use find::find;
 pub(crate) use levels::{Fold, Levels};
 pub(crate) use ruler::Ruler;
 pub(crate) use scale::Scale;

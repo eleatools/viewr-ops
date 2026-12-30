@@ -35,12 +35,18 @@ macro_rules! view {
 }
 
 mod activity_bar;
+mod hex_view;
 mod line_chart;
+mod stream;
 mod timeline;
+mod tree_table;
 
 pub use activity_bar::ActivityBar;
+pub use hex_view::{HexView, Region};
 pub use line_chart::{Extremes, Line, LineChart, LineChartResponse, Threshold};
+pub use stream::Stream;
 pub use timeline::{Events, Lane, Link, Timeline, TimelineResponse};
+pub use tree_table::{TreeRow, TreeTable, TreeTableResponse};
 
 use std::sync::Arc;
 use viewr::{
@@ -48,6 +54,16 @@ use viewr::{
     egui::{Color32, Id, Ui},
     theme, theme_scope,
 };
+
+/// What the user did in a view in which something can be chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ViewResponse<K> {
+    /// The user chose something else, or nothing.
+    pub selected: bool,
+    /// What was double-clicked, or what was chosen when Enter was pressed.
+    pub opened: Option<K>,
+}
 
 /// What one view changes about the theme around it, and the name it goes by.
 #[derive(Debug, Default, Clone)]

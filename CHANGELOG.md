@@ -7,5 +7,6 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 The first version, for viewr 0.2.2 and Rust 1.96 or newer.
 
 - **Time and positions:** `ActivityBar` shows how much happened when, and lets the user choose a range. `Timeline` shows events in lanes, and `LineChart` shows values with their thresholds.
+- **Details:** `Stream` shows lines that keep coming, `TreeTable` rows that are inside each other, and `HexView` bytes.
 - **Ranges and axes:** `Span` holds times to the nanosecond and addresses of 64 bits, and `Axis` writes them as a clock in any zone, as time that has passed, as positions or as addresses.
 - **Colours:** `DataColors` works out colours for data from the theme.

@@ -14,6 +14,9 @@
 //! - [`ActivityBar`]: how much happened when, as a thin strip to choose a range on.
 //! - [`Timeline`]: events in lanes, and what led to what.
 //! - [`LineChart`]: values over time, with the levels they should stay below.
+//! - [`Stream`]: lines that keep coming, such as those of a log.
+//! - [`TreeTable`]: a table whose rows are inside each other, such as processes.
+//! - [`HexView`]: the bytes of a file, of memory or of a packet.
 //!
 //! # Your app keeps the data
 //!
@@ -48,7 +51,10 @@ mod views;
 
 pub use shared::{Axis, DataColors, Span};
 pub use viewr;
-pub use views::{ActivityBar, Events, Extremes, Lane, Line, LineChart, LineChartResponse, Link, Threshold, Timeline, TimelineResponse};
+pub use views::{
+    ActivityBar, Events, Extremes, HexView, Lane, Line, LineChart, LineChartResponse, Link, Region, Stream, Threshold, Timeline,
+    TimelineResponse, TreeRow, TreeTable, TreeTableResponse, ViewResponse,
+};
 
 #[cfg(test)]
 mod tests;

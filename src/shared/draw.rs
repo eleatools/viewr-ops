@@ -36,6 +36,10 @@ pub(crate) fn small_font(t: &Theme) -> FontId {
     FontId::new(t.text_size * SMALL, t.fonts.text.clone())
 }
 
+pub(crate) fn mono_font(t: &Theme) -> FontId {
+    FontId::new(t.text_size * SMALL, t.fonts.mono.clone())
+}
+
 pub(crate) fn row_height(ui: &Ui, font: &FontId) -> f32 {
     ui.fonts_mut(|f| f.row_height(font))
 }
@@ -115,5 +119,18 @@ pub(crate) fn hatch(ui: &Ui, rect: Rect, color: Color32) {
     }
 }
 
+/// What is behind a row that is chosen, or has the pointer on it.
+pub(crate) fn behind(ui: &Ui, t: &Theme, rect: Rect, chosen: bool, lit: bool) {
+    /// How strongly a row lights up under the pointer.
+    const LIT: f32 = 0.05;
+    let color = if chosen {
+        t.palette.accent.gamma_multiply(t.style.highlight.clamp(0.0, 1.0))
+    } else if lit {
+        t.palette.text.gamma_multiply(LIT * t.style.hover.max(0.0))
+    } else {
+        return;
+    };
+    ui.painter().add(t.surface(rect, t.style.corner.min(ROUNDEST), color, Stroke::NONE));
+}
 /// Small things are rounded no more than this.
 pub(crate) const ROUNDEST: f32 = 4.0;

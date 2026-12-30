@@ -3,10 +3,13 @@
 mod activity_bar;
 mod axis;
 mod colors;
+mod hex_view;
 mod line_chart;
 mod robust;
 mod span;
+mod stream;
 mod timeline;
+mod tree_table;
 
 use crate::{shared::*, *};
 use viewr::{
