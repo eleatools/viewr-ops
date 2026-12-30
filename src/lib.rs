@@ -9,16 +9,31 @@
 //! # }
 //! ```
 //!
+//! # Views
+//!
+//! - [`ActivityBar`]: how much happened when, as a thin strip to choose a range on.
+//! - [`Timeline`]: events in lanes, and what led to what.
+//! - [`LineChart`]: values over time, with the levels they should stay below.
+//!
 //! # Your app keeps the data
 //!
 //! A view is given a count and a function that returns what is at a place, so your data stays as it is, where it is. Views only draw:
 //! they do not collect, read or work out anything.
 //!
+//! Only what is on the screen is asked for, so that much data is as quick to draw as little. Where that takes some preparation, your app
+//! makes it once and keeps it: [`Events`] for a timeline, and [`Extremes`] for a very long line.
+//!
+//! # What is chosen
+//!
+//! A view in which something can be chosen has a `select`, which is given an `Option` of your app. Views that are given the same one show
+//! the same choice, and what your app chooses is brought into view. By default things are known by their place; with a `key`, they are known
+//! by what you know them by, so that the choice stays right when others come and go.
+//!
 //! # Ranges
 //!
 //! A [`Span`] is a stretch of time or of positions, and an [`Axis`] says which, and how to write it. The range that is shown is an
 //! `Option<Span>` of your app, in which `None` is everything. The app can set it at any time, and learns from the response when the
-//! user changed it.
+//! user changed it. Views that are given the same range move together.
 //!
 //! # Themes
 //!
@@ -33,7 +48,7 @@ mod views;
 
 pub use shared::{Axis, DataColors, Span};
 pub use viewr;
-pub use views::ActivityBar;
+pub use views::{ActivityBar, Events, Extremes, Lane, Line, LineChart, LineChartResponse, Link, Threshold, Timeline, TimelineResponse};
 
 #[cfg(test)]
 mod tests;

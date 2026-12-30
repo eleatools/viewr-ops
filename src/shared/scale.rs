@@ -24,13 +24,13 @@ impl Scale {
     /// The value at a place, or at the nearest end when it is outside.
     pub fn value(self, x: f32) -> i128 {
         let part = f64::from(x - self.left) / f64::from((self.right - self.left).max(f32::EPSILON));
-        self.span.at(part)
+        self.span.part(part)
     }
 }
 
 impl Span {
     /// The value this part of the way, from 0 to 1.
-    pub(crate) fn at(self, part: f64) -> i128 {
+    pub(crate) fn part(self, part: f64) -> i128 {
         let from = (part.clamp(0.0, 1.0) * self.len() as f64).round() as u128;
         self.start().saturating_add_unsigned(from.min(self.len()))
     }

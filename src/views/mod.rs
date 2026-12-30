@@ -1,7 +1,18 @@
 //! The views. Each finds its theme by itself, is drawn with `show`, and knows of no other.
 
-/// Gives a view the methods that change its theme.
+/// Gives a view the methods that change its theme, and with the first form a name to keep what the user did to it under.
 macro_rules! view {
+    (id [$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
+        view!([$($generics)*] $name $(<$($args),*>)?);
+        impl<$($generics)*> $name $(<$($args),*>)? {
+            /// Keeps how far it is scrolled and zoomed under this name, wherever it is drawn. Without it that goes by its place among the
+            /// other components, and starts afresh when something before it comes or goes.
+            pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
+                self.over.id = Some(viewr::egui::Id::unique(("viewr-ops", stringify!($name), id)));
+                self
+            }
+        }
+    };
     ([$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
         impl<$($generics)*> $name $(<$($args),*>)? {
             /// Draws this one in another style.
@@ -24,31 +35,38 @@ macro_rules! view {
 }
 
 mod activity_bar;
+mod line_chart;
+mod timeline;
 
 pub use activity_bar::ActivityBar;
+pub use line_chart::{Extremes, Line, LineChart, LineChartResponse, Threshold};
+pub use timeline::{Events, Lane, Link, Timeline, TimelineResponse};
 
 use std::sync::Arc;
 use viewr::{
     Palette, Style, Theme,
-    egui::{Color32, Ui},
+    egui::{Color32, Id, Ui},
     theme, theme_scope,
 };
 
-/// What one view changes about the theme around it.
+/// What one view changes about the theme around it, and the name it goes by.
 #[derive(Debug, Default, Clone)]
 struct Overrides {
     style: Option<Style>,
     palette: Option<Palette>,
     accent: Option<Color32>,
+    id: Option<Id>,
 }
 
 impl Overrides {
-    /// Draws a view with its theme, as a section of its own when that differs from the theme around it.
-    fn section<R>(self, ui: &mut Ui, draw: impl FnOnce(&mut Ui, &Arc<Theme>) -> R) -> R {
+    /// Draws a view with its theme and the id it goes by, as a section of its own when that theme differs from the one around it.
+    fn section<R>(self, ui: &mut Ui, draw: impl FnOnce(&mut Ui, &Arc<Theme>, Id) -> R) -> R {
         let around = theme(ui);
-        let Self { style, palette, accent } = self;
+        let Self { style, palette, accent, id } = self;
+        let own = |ui: &Ui| id.unwrap_or_else(|| ui.next_auto_id());
         if style.is_none() && palette.is_none() && accent.is_none() {
-            return draw(ui, &around);
+            let id = own(ui);
+            return draw(ui, &around, id);
         }
         let change = |mut t: Theme| {
             t.style = style.unwrap_or(t.style);
@@ -59,19 +77,8 @@ impl Overrides {
             }
         };
         theme_scope(ui, change, |ui| {
-            let t = theme(ui);
-            draw(ui, &t)
+            let (t, id) = (theme(ui), own(ui));
+            draw(ui, &t, id)
         })
     }
-}
-
-/// A length made for text of the usual size, beside text of this size.
-fn scaled(t: &Theme, length: f32) -> f32 {
-    length * t.text_size / Theme::default().text_size
-}
-
-/// A length that can be drawn with, no longer than any screen.
-fn usable(length: f32) -> Option<f32> {
-    const LONGEST: f32 = 10_000.0;
-    (length >= 0.0).then(|| length.min(LONGEST))
 }

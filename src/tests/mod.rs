@@ -3,13 +3,19 @@
 mod activity_bar;
 mod axis;
 mod colors;
+mod line_chart;
 mod robust;
 mod span;
+mod timeline;
 
 use crate::{shared::*, *};
 use viewr::{
     Palette, Style, Theme,
-    egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Response, Shape, Ui, epaint::ClippedShape, pos2, vec2},
+    egui::{
+        Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Response, Shape, Ui,
+        epaint::{ClippedShape, RectShape},
+        pos2, vec2,
+    },
     install,
 };
 
@@ -51,4 +57,16 @@ fn texts(shapes: &[ClippedShape]) -> Vec<String> {
     let mut out = Vec::new();
     shapes.iter().for_each(|s| walk(&s.shape, &mut out));
     out
+}
+
+/// Whether there is a rectangle like this among what was drawn.
+fn any_rect(shapes: &[ClippedShape], like: impl Fn(&RectShape) -> bool) -> bool {
+    fn walk(s: &Shape, like: &dyn Fn(&RectShape) -> bool) -> bool {
+        match s {
+            Shape::Vec(v) => v.iter().any(|s| walk(s, like)),
+            Shape::Rect(r) => like(r),
+            _ => false,
+        }
+    }
+    shapes.iter().any(|s| walk(&s.shape, &like))
 }

@@ -3,7 +3,8 @@
 use super::Span;
 use std::rc::Rc;
 
-pub(crate) const SECOND: i128 = 1_000_000_000;
+pub(crate) const MILLISECOND: i128 = 1_000_000;
+pub(crate) const SECOND: i128 = 1000 * MILLISECOND;
 pub(crate) const MINUTE: i128 = 60 * SECOND;
 pub(crate) const HOUR: i128 = 60 * MINUTE;
 pub(crate) const DAY: i128 = 24 * HOUR;
@@ -207,6 +208,45 @@ impl<'a> Axis<'a> {
         }
     }
 
+    /// One value in full, rounded to `exact` for times.
+    pub(crate) fn moment(&self, at: i128, exact: i128) -> String {
+        match (&self.kind, &self.label) {
+            (Kind::Clock(_), None) => format!("{} {} {}", date(self.local(at).div_euclid(DAY)), self.time(at, exact), zone(self.ahead(at))),
+            _ => self.time(at, exact),
+        }
+    }
+
+    /// The same without the date and the zone of a clock, for where those are said beside it.
+    pub(crate) fn time(&self, at: i128, exact: i128) -> String {
+        let exact = exact.clamp(1, SECOND);
+        match (&self.kind, &self.label) {
+            (Kind::Clock(_), None) => time(self.local(nearest(at, exact)).rem_euclid(DAY), exact),
+            (Kind::Clock(_) | Kind::Elapsed, _) => self.write(nearest(at, exact), exact),
+            _ => self.write(at, 1),
+        }
+    }
+
+    /// The room to leave around a single value, which says nothing about how much belongs beside it.
+    pub(crate) fn around(&self) -> u128 {
+        match self.kind {
+            Kind::Clock(_) | Kind::Elapsed => SECOND.unsigned_abs(),
+            Kind::Positions | Kind::Addresses => 10,
+        }
+    }
+
+    /// How long a span is, or how many places it has.
+    pub(crate) fn length(&self, span: Span) -> String {
+        let len = span.len();
+        match self.kind {
+            Kind::Clock(_) | Kind::Elapsed => {
+                let exact = tenfold(len / 10).min(SECOND);
+                let unit = exact.unsigned_abs();
+                elapsed(len.saturating_add(unit / 2) / unit * unit, exact)
+            }
+            Kind::Positions | Kind::Addresses => grouped(len),
+        }
+    }
+
     /// A value, beside others that are `step` apart.
     fn write(&self, value: i128, step: i128) -> String {
         if let Some(label) = &self.label {
@@ -355,6 +395,24 @@ pub(crate) fn grouped(v: u128) -> String {
         out.push(digit);
     }
     out
+}
+
+/// A number as it is said: whole, or with as many digits after the point as steps of this size need.
+pub(crate) fn number(v: f64, step: f64) -> String {
+    /// From here on, and below a step of so many digits, numbers are written with an exponent.
+    const LARGE: f64 = 1e15;
+    const DIGITS: i32 = 9;
+    let digits = if step > 0.0 && step.is_finite() { -(step.log10() + 1e-9).floor() as i32 } else { 0 };
+    if !v.is_finite() || v.abs() >= LARGE || digits > DIGITS {
+        return format!("{v:.3e}");
+    }
+    let digits = digits.max(0) as usize;
+    let text = format!("{:.digits$}", v.abs());
+    let (whole, fraction) = text.split_once('.').map_or((text.as_str(), ""), |(w, f)| (w, f));
+    let zero = text.chars().all(|c| matches!(c, '0' | '.'));
+    let sign = if v < 0.0 && !zero { "-" } else { "" };
+    let whole = grouped(whole.parse().unwrap_or(0));
+    if fraction.is_empty() { format!("{sign}{whole}") } else { format!("{sign}{whole}.{fraction}") }
 }
 
 /// The part of a second after the point, with the digits that such steps need.

@@ -28,8 +28,16 @@ viewr-ops = "0.1"
 ## Views
 
 - **`ActivityBar`**: how much happened when, as a thin strip to choose a range on.
+- **`Timeline`**: events in lanes, as bars and marks, with arrows for what led to what. Events that share a pixel are drawn as one mark in the colour of the most serious.
+- **`LineChart`**: values over time, with thresholds and gaps. A short peak is seen however far out you zoom.
+
+Each works on its own. To make some of them move together, give them the same range, and to show the same choice in several, give them the same selection.
 
 `DataColors` gives colours that tell sets of data apart, or that show how much there is of something. They come from the theme and stand out in dark and light palettes.
+
+## Much data
+
+Views ask only for what is on the screen. Two need some preparation for that, which your app does once and keeps beside its data: `Events` for the lanes of a `Timeline`, and `Extremes` for a `LineChart` with very long lines. Both can be added to while data comes in.
 
 ## Times and zones
 
@@ -48,6 +56,8 @@ if bar.changed() {
     live = false;
 }
 ```
+
+`Timeline` and `LineChart` say `moved` in their response for the same purpose.
 
 ## Example
 

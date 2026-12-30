@@ -1,14 +1,20 @@
-//! What views have in common: ranges, axes, zooming and colours for data. Nothing in here knows a view.
+//! What views have in common: ranges, axes, zooming, scrolling and colours for data. Nothing in here knows a view.
 
 mod axis;
 mod colors;
+pub(crate) mod draw;
+mod levels;
+mod ruler;
 mod scale;
+pub(crate) mod scroll;
 mod span;
 pub(crate) mod zoom;
 
 pub use axis::Axis;
-pub(crate) use axis::grouped;
+pub(crate) use axis::{grouped, number};
 pub use colors::DataColors;
+pub(crate) use levels::{Fold, Levels};
+pub(crate) use ruler::Ruler;
 pub(crate) use scale::Scale;
 pub use span::Span;
 

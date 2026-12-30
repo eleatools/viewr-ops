@@ -146,3 +146,14 @@ fn no_span_and_no_offset_upsets_an_axis() {
         }
     }
 }
+
+#[test]
+fn numbers_are_written_as_exactly_as_their_steps() {
+    let said = |v, step| crate::shared::number(v, step);
+    assert_eq!([said(1234.5, 1.0), said(1234.56, 0.1), said(-0.001, 0.1), said(0.25, 0.05)], ["1 234", "1 234.6", "0.0", "0.25"]);
+    assert_eq!([said(1e18, 1.0), said(f64::NAN, 1.0)], ["1.000e18", "NaN"]);
+    let axis = Axis::clock();
+    assert_eq!(axis.moment(90 * SECOND + 1_234_567, 1_000_000), "1970-01-01 00:01:30.001 UTC");
+    assert_eq!(axis.length(Span::new(0, 95 * MINUTE + 400)), "1:35:00");
+    assert_eq!(Axis::positions().length(Span::new(5, 4101)), "4 096");
+}

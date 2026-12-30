@@ -29,6 +29,10 @@ impl Span {
     pub fn new(start: i128, end: i128) -> Self {
         Self { start: start.min(end), end: start.max(end) }
     }
+    /// A single moment or place, at which it both starts and ends.
+    pub fn moment(at: i128) -> Self {
+        Self { start: at, end: at }
+    }
     /// The first value.
     pub fn start(self) -> i128 {
         self.start

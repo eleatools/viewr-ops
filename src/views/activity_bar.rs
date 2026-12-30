@@ -1,13 +1,16 @@
 //! How much happened when, in a strip to choose a range on.
 
-use super::{Overrides, scaled, usable};
-use crate::shared::{Axis, Scale, Span, grouped, zoom};
+use super::Overrides;
+use crate::shared::{
+    Axis, Ruler, Scale, Span,
+    draw::{HAIRLINE, ring, scaled, usable},
+    grouped, zoom,
+};
 use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, FontId, Galley, Mesh, PointerButton, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo,
-        emath::Numeric, pos2, vec2,
+        Color32, CursorIcon, Mesh, PointerButton, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, pos2, vec2,
     },
     tooltip,
 };
@@ -15,14 +18,8 @@ use viewr::{
 /// The height of the strip without its axis, and the narrowest it gets.
 const HEIGHT: f32 = 40.0;
 const NARROWEST: f32 = 60.0;
-/// The size of the text of the axis, as a part of ordinary text.
-const SMALL: f32 = 0.85;
-/// The length of the marks of the axis, the space under them, and the least between two of their labels.
-const MARK: f32 = 4.0;
-const UNDER_MARK: f32 = 2.0;
-const BETWEEN_LABELS: f32 = 10.0;
-/// The room a mark and its label are given, about that of a date.
-const LABEL_ROOM: f32 = 90.0;
+/// The space between the strip and the line that shows it has the keyboard.
+const FOCUS_ROOM: f32 = 3.0;
 /// The least height of a bar that stands for something, the space between two, and how wide they are at least to have it.
 const LEAST_BAR: f32 = 1.0;
 const GAP: f32 = 1.0;
@@ -32,9 +29,8 @@ const ABOVE: f32 = 0.08;
 /// How far bars outside the range are from their colour to the background, and how much of the accent lies behind those inside.
 const OUTSIDE: f32 = 0.6;
 const BAND: f32 = 0.14;
-/// The width of the lines at the ends of the range and of the line under the bars, and the least width of the range.
+/// The width of the lines at the ends of the range, and the least width of the range.
 const EDGE: f32 = 2.0;
-const HAIRLINE: f32 = 1.0;
 const LEAST_BAND: f32 = 2.0;
 /// How near the pointer must be to an end of the range to take hold of it. Inside a narrow range that is at most this part of it.
 const GRAB: f32 = 6.0;
@@ -148,13 +144,11 @@ impl<'a> ActivityBar<'a> {
 
     /// Draws the strip over the width there is. The response is `changed` when the user chose another range.
     pub fn show(mut self, ui: &mut Ui) -> Response {
-        std::mem::take(&mut self.over).section(ui, |ui, t| self.draw(ui, t))
+        std::mem::take(&mut self.over).section(ui, |ui, t, _| self.draw(ui, t))
     }
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>) -> Response {
-        let font = FontId::new(t.text_size * SMALL, t.fonts.text.clone());
-        let line = ui.fonts_mut(|f| f.row_height(&font));
-        let below = (scaled(t, MARK + UNDER_MARK) + line).ceil();
+        let below = Ruler::height(ui, t);
         let height = self.height.unwrap_or_else(|| scaled(t, HEIGHT)).max(1.0);
         let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, NARROWEST));
         let sense = if self.range.is_some() { Sense::click_and_drag() } else { Sense::hover() };
@@ -185,9 +179,9 @@ impl<'a> ActivityBar<'a> {
 
         let columns = self.columns(strip, ui.pixels_per_point());
         self.bars(ui, t, scale, strip, &columns, band(range, self.whole));
-        self.marks(ui, t, scale, strip, &font);
+        Ruler::new(ui, t, &self.axis, scale).draw(ui, t, strip.bottom());
         if r.has_focus() {
-            ui.painter().rect_stroke(strip, 0.0, Stroke::new(t.style.focus, t.palette.accent), StrokeKind::Outside);
+            ui.painter().add(t.surface(strip.expand(FOCUS_ROOM), t.style.corner, Color32::TRANSPARENT, ring(t)));
         }
         if let Some(at) = r.hover_pos().filter(|at| strip.contains(*at) && !r.dragged())
             && let Some(column) = columns.get(((at.x - strip.left()) / strip.width() * columns.len() as f32) as usize)
@@ -270,47 +264,6 @@ impl<'a> ActivityBar<'a> {
         painter.hline(strip.x_range(), strip.bottom(), Stroke::new(HAIRLINE, p.line));
         for x in ends.into_iter().flat_map(|(from, to)| [from, to]).filter(|x| strip.x_range().contains(*x)) {
             painter.vline(x.clamp(strip.left() + EDGE / 2.0, strip.right() - EDGE / 2.0), strip.y_range(), Stroke::new(EDGE, p.accent));
-        }
-    }
-
-    /// The marks under the strip and their labels, with the date and zone of a clock before them.
-    fn marks(&self, ui: &Ui, t: &Theme, scale: Scale, strip: Rect, font: &FontId) {
-        if self.whole.is_empty() {
-            return;
-        }
-        let (p, painter) = (&t.palette, ui.painter());
-        let between = scaled(t, BETWEEN_LABELS);
-        let most = (strip.width() / scaled(t, LABEL_ROOM)) as usize;
-        let mark = scaled(t, MARK);
-        let top = strip.bottom() + mark + scaled(t, UNDER_MARK);
-        let lay = |text: String, color| painter.layout_no_wrap(text, font.clone(), color);
-        let labels: Vec<_> = self
-            .axis
-            .ticks(self.whole, most)
-            .into_iter()
-            .map(|tick| {
-                let (x, label) = (scale.x(tick.at), lay(tick.label, p.muted));
-                let left = (x - label.size().x / 2.0).clamp(strip.left(), (strip.right() - label.size().x).max(strip.left()));
-                (x, left, label, tick.dated)
-            })
-            .collect();
-        let caption = |dated| self.axis.caption(self.whole, most, dated).map(|text| lay(text, p.text));
-        let after = |caption: &Option<Arc<Galley>>| caption.as_ref().map_or(strip.left(), |c| strip.left() + c.size().x + between);
-        // The date is said once: by the mark of a day that starts, or before the marks when none has room.
-        let mut before = caption(true);
-        if !labels.iter().any(|(_, left, _, dated)| *dated && *left >= after(&before)) {
-            before = caption(false);
-        }
-        let mut free = after(&before);
-        if let Some(caption) = before {
-            painter.galley(pos2(strip.left(), top), caption, p.text);
-        }
-        for (x, left, label, _) in labels {
-            painter.vline(x, strip.bottom()..=strip.bottom() + mark, Stroke::new(HAIRLINE, p.line));
-            if left >= free {
-                free = left + label.size().x + between;
-                painter.galley(pos2(left, top), label, p.muted);
-            }
         }
     }
 }
@@ -411,7 +364,7 @@ fn choose(ui: &Ui, r: &Response, scale: Scale, range: Option<Span>, grab: f32) -
     {
         range = zoom::zoomed(range.unwrap_or(whole), scale.value(at.x), factor, whole);
     }
-    range = zoom::keys(ui, r, range, whole);
+    range = zoom::keys(ui, r, range, whole, false);
 
     let over = r.hover_pos().and_then(|at| under(scale, band(range, whole), at.x, grab));
     let cursor = match (held.filter(|_| r.dragged()), over) {

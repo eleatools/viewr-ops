@@ -30,22 +30,166 @@ fn no_data_stops_the_activity_bar() {
     }
 }
 
+/// Places and amounts at the ends of what there can be, and some in order between them.
+const PLACES: [i128; 9] = [i128::MIN, i128::MIN + 1, -1, 0, 0, 1, u64::MAX as i128, i128::MAX - 1, i128::MAX];
+const AMOUNTS: [f64; 9] = [0.0, -5.0, 1.0, f64::MIN_POSITIVE, f64::MAX, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MIN];
+/// What someone could write to upset a view.
+const NAMES: [&str; 5] =
+    ["", "a\nb\u{202e}c", "ÿ\u{301}🦀", "\0\0", "wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide"];
+
+/// What the app of every view keeps.
+#[derive(Default)]
+struct Kept {
+    range: Option<Span>,
+    event: Option<usize>,
+    moment: Option<i128>,
+}
+
+const VIEWS: usize = 3;
+
+/// Draws one of the views with difficult data, in this height if there is one.
+fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn Fn() -> Axis<'static>, kept: &mut Kept) {
+    let (n, name) = (PLACES.len(), |i: usize| NAMES[i % NAMES.len()]);
+    let place = |i: usize| PLACES[(i * n / count.max(1)).min(n - 1)];
+    let status = |i: usize| [None, Some(viewr::Status::Warn), Some(viewr::Status::Error), Some(viewr::Status::Ok)][i % 4];
+    /// Sets the height, when there is one.
+    macro_rules! sized {
+        ($view:expr) => {{
+            let view = $view.id(view);
+            if let Some(height) = height { view.height(height) } else { view }
+        }};
+    }
+    match view {
+        0 => {
+            _ = sized!(ActivityBarWithId(ActivityBar::new(Span::new(place(0), place(count)), count, |i| AMOUNTS[i % n])))
+                .0
+                .axis(axis())
+                .range(&mut kept.range)
+                .show(ui)
+        }
+        1 => {
+            let events = Events::new(count, |i| (Span::new(place(i), PLACES[i * 5 % n]), status(i)));
+            let gaps = [Span::new(i128::MIN, 0)];
+            let lanes = [
+                Lane::new(name(1), &events).label(name).text(name).gaps(&gaps),
+                Lane::new(name(4), &events).key(|i| i + count).label(name),
+            ];
+            let links: Vec<_> = (0..20).map(|i| Link::new((i % 3, i * 3), (i % 2, i * 7))).collect();
+            _ = sized!(Timeline::new(&lanes)).axis(axis()).links(&links).range(&mut kept.range).select(&mut kept.event).show(ui);
+        }
+        _ => {
+            let extremes = Extremes::new(count / 2, |i| AMOUNTS[i % n]);
+            let line = || Line::new(name(4), count, |i| (place(i), AMOUNTS[i % n]));
+            let lines = [line().extremes(&extremes), line().gap(5), Line::new("", 1, |_| (0, f64::MAX))];
+            let limits = AMOUNTS.map(|v| Threshold::new(v, name(1)));
+            _ = sized!(LineChart::new(&lines)).axis(axis()).thresholds(&limits).range(&mut kept.range).select(&mut kept.moment).show(ui);
+        }
+    }
+}
+
+/// The activity bar keeps nothing, and so has no name to keep it under.
+struct ActivityBarWithId<'a>(ActivityBar<'a>);
+
+impl ActivityBarWithId<'_> {
+    fn id(self, _: usize) -> Self {
+        self
+    }
+    fn height(self, height: f32) -> Self {
+        Self(self.0.height(height))
+    }
+}
+
+/// Everything a user can do, in one place after another.
+fn input() -> Vec<Vec<Event>> {
+    let mut out = vec![vec![]];
+    for at in [pos2(300.0, 60.0), pos2(5.0, 5.0), pos2(995.0, 90.0), pos2(500.0, 200.0)] {
+        out.extend([vec![Event::PointerMoved(at)], button(at, true), button(at, false), button(at, true), button(at, false)]);
+        out.extend([button(at, true), vec![Event::PointerMoved(at + vec2(90.0, 400.0))], button(at + vec2(90.0, 400.0), false)]);
+        out.extend([vec![Event::PointerMoved(at)], vec![Event::Zoom(3.0)], vec![Event::Zoom(0.1)], vec![Event::Copy]]);
+        for by in [1e9, -1e9] {
+            out.push(vec![Event::MouseWheel {
+                unit: viewr::egui::MouseWheelUnit::Point,
+                delta: vec2(by, by),
+                phase: viewr::egui::TouchPhase::Move,
+                source: viewr::egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        for pressed in
+            [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight, Key::PageDown, Key::End, Key::Home, Key::Plus, Key::Enter]
+        {
+            out.extend([key(pressed, Modifiers::NONE), key(pressed, Modifiers::SHIFT)]);
+        }
+    }
+    out
+}
+
+fn check(shapes: &[ClippedShape], what: &str) {
+    // Text without a character has no size at all.
+    let empty = |s: &&ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text().is_empty());
+    for shape in shapes.iter().filter(|s| !empty(s)) {
+        let place = shape.shape.visual_bounding_rect();
+        assert!(!place.any_nan() && (place.is_negative() || place.width() < 10.0 * WIDTH), "{what}: {place:?} {:?}", shape.shape);
+    }
+}
+
+#[test]
+fn no_data_and_no_input_upsets_a_view() {
+    for view in 0..VIEWS {
+        for count in [0, 1, 9, 2000] {
+            let ctx = with(Theme::default());
+            let mut kept = Kept::default();
+            for (i, events) in input().into_iter().enumerate() {
+                let axes: [fn() -> Axis<'static>; 3] = [Axis::clock, Axis::elapsed, Axis::addresses];
+                let shapes = frame(&ctx, i as f64 * 0.09, events, |ui| draw(ui, view, count, None, &axes[i % 3], &mut kept));
+                check(&shapes, &format!("view {view} with {count}, step {i}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_chosen_need_not_be_there() {
+    for view in 0..VIEWS {
+        let ctx = with(Theme::default());
+        let far = usize::MAX;
+        let mut kept = Kept { range: Some(Span::new(i128::MIN, i128::MIN + 1)), event: Some(far), moment: Some(i128::MAX) };
+        for (i, count) in [100, 100, 0, 3].into_iter().enumerate() {
+            check(&frame(&ctx, i as f64, vec![], |ui| draw(ui, view, count, None, &Axis::clock, &mut kept)), "far away");
+        }
+    }
+}
+
 #[test]
 fn any_size_can_be_drawn() {
-    let ctx = with(Theme::default());
-    for size in [0.0, 0.3, 5.0, 61.0] {
-        frame(&ctx, 0.0, vec![], |ui| {
-            ui.set_max_width(size);
-            ActivityBar::new(0..100, 7, |i| i).height(size).show(ui);
-        });
+    for view in 0..VIEWS {
+        let ctx = with(Theme::default());
+        let mut time = 0.0;
+        let mut draw = |width: Option<f32>, height: Option<f32>| {
+            for _ in 0..2 {
+                time += 1.0;
+                frame(&ctx, time, vec![], |ui| {
+                    if let Some(width) = width {
+                        ui.set_max_width(width);
+                    }
+                    draw(ui, view, 50, height, &Axis::clock, &mut Kept::default());
+                });
+            }
+        };
+        for size in [0.0, 0.3, 5.0, 61.0] {
+            draw(Some(size), Some(size));
+        }
+        for height in [-1.0, f32::NAN, f32::INFINITY, 1e30] {
+            draw(None, Some(height));
+        }
+        // Inside something that scrolls both ways, the room there is has no end.
+        for i in 0..2 {
+            let within = |ui: &mut Ui| self::draw(ui, view, 50, None, &Axis::clock, &mut Kept::default());
+            frame(&ctx, 100.0 + f64::from(i), vec![], |ui| {
+                viewr::egui::ScrollArea::both().show(ui, within);
+            });
+        }
     }
-    for height in [-1.0, f32::NAN, f32::INFINITY, 1e30] {
-        frame(&ctx, 0.0, vec![], |ui| _ = ActivityBar::new(0..100, 7, |i| i).height(height).show(ui));
-    }
-    // Inside something that scrolls sideways, the width there is has no end.
-    frame(&ctx, 0.0, vec![], |ui| {
-        viewr::egui::ScrollArea::both().show(ui, |ui| ActivityBar::new(0..100, 7, |i| i).show(ui));
-    });
 }
 
 #[test]
@@ -53,10 +197,9 @@ fn every_style_and_palette_draws() {
     for style in Style::ALL {
         for palette in Palette::ALL {
             let ctx = with(Theme::new(style.clone(), palette));
-            for i in 0..2 {
-                let shapes = frame(&ctx, f64::from(i), vec![], |ui| {
-                    ActivityBar::new(0..100, 7, |i| i).range(&mut Some(Span::new(20, 40))).show(ui);
-                });
+            for view in 0..VIEWS {
+                let mut kept = Kept { event: Some(3), ..Default::default() };
+                let shapes = frame(&ctx, view as f64, vec![], |ui| draw(ui, view, 20, None, &Axis::clock, &mut kept));
                 assert!(!shapes.is_empty());
             }
         }
