@@ -70,6 +70,7 @@ With `Timeline` and `LineChart`, check `moved` instead. `Stream` follows by itse
 
     cargo run --example investigation
 
+- [`hello`](examples/hello.rs): the smallest app.
 - [`investigation`](examples/investigation.rs): a security investigation, from failed logins to the hosts involved.
 - [`metrics`](examples/metrics.rs): a monitoring dashboard with load, processes and messages.
 - [`packets`](examples/packets.rs): a packet inspector with fields and bytes.

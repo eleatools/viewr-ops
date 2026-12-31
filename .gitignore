@@ -2,3 +2,6 @@ target/
 
 # Local notes and prototypes.
 docs/
+
+# The built site.
+site/dist/

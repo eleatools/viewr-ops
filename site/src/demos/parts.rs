@@ -1,0 +1,93 @@
+use super::{
+    Demo, activity_bar::ActivityBarDemo, graph::GraphDemo, hex_view::HexViewDemo, line_chart::LineChartDemo, matrix::MatrixDemo,
+    stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
+};
+
+/// A view with its page.
+pub struct Part {
+    pub name: &'static str,
+    pub group: &'static str,
+    pub about: &'static str,
+    /// Its pages in the documentation.
+    pub reference: &'static [&'static str],
+    pub demo: fn() -> Box<dyn Demo>,
+    /// The view with its options in every way that changes the code.
+    #[cfg(test)]
+    pub all: fn() -> Vec<Box<dyn Demo>>,
+}
+
+pub const GROUPS: [&str; 4] = ["Combined", "Time", "Details", "Relations"];
+
+macro_rules! part {
+    ($name:literal, $group:literal, $demo:ty, $reference:expr, $about:literal) => {
+        Part {
+            name: $name,
+            group: $group,
+            about: $about,
+            reference: &$reference,
+            demo: || Box::new(<$demo>::default()),
+            #[cfg(test)]
+            all: || <$demo>::all().into_iter().map(|demo| Box::new(demo) as Box<dyn Demo>).collect(),
+        }
+    };
+}
+
+pub const PARTS: [Part; 9] = [
+    part!(
+        "Together",
+        "Combined",
+        Together,
+        ["struct.ActivityBar", "struct.Timeline", "struct.Stream", "struct.Span"],
+        "Three views of the same events, which share a range and a selection. Drag over the bar at the top, and click an event."
+    ),
+    part!(
+        "Activity bar",
+        "Time",
+        ActivityBarDemo,
+        ["struct.ActivityBar", "struct.Axis", "struct.Span"],
+        "An overview of activity, to choose a range on. Drag over it, then drag the range or its ends."
+    ),
+    part!(
+        "Timeline",
+        "Time",
+        TimelineDemo,
+        ["struct.Timeline", "struct.Lane", "struct.Events", "struct.Link"],
+        "Events in lanes, and what led to what. Drag to move, zoom with Ctrl and the wheel, and double-click a mark that stands for several."
+    ),
+    part!(
+        "Line chart",
+        "Time",
+        LineChartDemo,
+        ["struct.LineChart", "struct.Line", "struct.Threshold", "struct.Extremes"],
+        "Metrics over time, with thresholds and gaps. Drag to move, and zoom with Ctrl and the wheel."
+    ),
+    part!(
+        "Stream",
+        "Details",
+        StreamDemo,
+        ["struct.Stream"],
+        "A live log. It follows the newest line until you scroll away or choose a line."
+    ),
+    part!(
+        "Tree table",
+        "Details",
+        TreeTableDemo,
+        ["struct.TreeTable", "struct.TreeRow"],
+        "A table of nested rows, such as a process tree. The left and right arrows close and open a row."
+    ),
+    part!(
+        "Hex view",
+        "Details",
+        HexViewDemo,
+        ["struct.HexView", "struct.Region"],
+        "The bytes of a file, memory or a packet. Drag to choose some, or click the name of a region."
+    ),
+    part!("Matrix", "Relations", MatrixDemo, ["struct.Matrix"], "A heat map by row and column, such as failed logins by day and hour."),
+    part!(
+        "Graph",
+        "Relations",
+        GraphDemo,
+        ["struct.Graph"],
+        "Nodes and the links between them. Click a node to see what it is linked to, and drag it to put it somewhere else."
+    ),
+];
