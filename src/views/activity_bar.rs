@@ -2,15 +2,19 @@
 
 use super::Overrides;
 use crate::shared::{
-    Axis, Ruler, Scale, Span,
+    Axis, Controls, Ruler, Scale, Span,
     draw::{HAIRLINE, dense, free_width, tell, usable},
-    grouped, zoom,
+    grouped,
+    menu::{Items, asked, menu},
+    sizes::{Change, sizes},
+    zoom,
 };
 use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, Mesh, PointerButton, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, pos2, vec2,
+        Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, pos2,
+        vec2,
     },
 };
 
@@ -19,20 +23,17 @@ const HEIGHT: [f32; 2] = [40.0, 32.0];
 const NARROWEST: f32 = 60.0;
 /// The space between the strip and the line that shows it has the keyboard.
 const FOCUS_ROOM: f32 = 3.0;
-/// The least height of a bar that is not 0, the space between two, and the least width of a bar to have that space.
+/// The least height of a bar that is not 0, and the least width of a bar to have a space beside it.
 const LEAST_BAR: f32 = 1.0;
-const GAP: f32 = 1.0;
 const GAP_FROM: f32 = 4.0;
 /// Room above the highest bar, as a part of the height.
 const ABOVE: f32 = 0.08;
 /// How far bars outside the range fade into the background, and how much of the accent lies behind those inside.
 const OUTSIDE: f32 = 0.6;
 const BAND: f32 = 0.14;
-/// The width of the lines at the ends of the range, and the least width of the range.
-const EDGE: f32 = 2.0;
+/// The least width of the range.
 const LEAST_BAND: f32 = 2.0;
-/// How near the pointer must be to an end of the range to grab it, and the most of a narrow range that this takes.
-const GRAB: f32 = 6.0;
+/// The most of a narrow range in which the pointer takes hold of its end.
 const GRAB_PART: f32 = 1.0 / 3.0;
 
 /// An overview of activity over a whole recording, file or memory, as a thin strip of bars. Dragging on it chooses the range that other
@@ -90,11 +91,28 @@ pub struct ActivityBar<'a> {
     range: Option<&'a mut Option<Span>>,
     text: Option<Box<dyn Fn(usize) -> String + 'a>>,
     name: String,
+    tooltip: Option<Box<dyn Fn(usize) -> String + 'a>>,
+    menu: Option<Items<'a, Span>>,
     height: Option<f32>,
+    controls: Controls,
+    sizes: Change<'a, ActivityBarSizes>,
     over: Overrides,
 }
 
-view!(['a] ActivityBar<'a>);
+view!(['a] ActivityBar<'a>, ActivityBarSizes);
+controls!(['a] ActivityBar<'a>);
+
+sizes! {
+    /// The sizes of what an [`ActivityBar`] draws.
+    ActivityBarSizes {
+        /// The space between bars that are wide enough for one.
+        gap: 1.0,
+        /// The width of the lines at both ends of the range.
+        edge: 2.0,
+        /// How near the pointer must be to an end of the range to take hold of it.
+        grab: 6.0,
+    }
+}
 
 impl<'a> ActivityBar<'a> {
     /// A strip over `whole`, with this many bars of equal width. `amount` gives the amount of a bar by its index. One that is below 0 or
@@ -111,7 +129,11 @@ impl<'a> ActivityBar<'a> {
             range: None,
             text: None,
             name: String::new(),
+            tooltip: None,
+            menu: None,
             height: None,
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -128,6 +150,16 @@ impl<'a> ActivityBar<'a> {
     /// What the tooltip of a bar says below its time or position, by its index. By default, that is its amount.
     pub fn text(mut self, text: impl Fn(usize) -> String + 'a) -> Self {
         self.text = Some(Box::new(text));
+        self
+    }
+    /// The whole tooltip of a bar, by its index, in place of its time or position and its amount. An empty one is not shown.
+    pub fn tooltip<S: Into<String>>(mut self, tooltip: impl Fn(usize) -> S + 'a) -> Self {
+        self.tooltip = Some(Box::new(move |i| tooltip(i).into()));
+        self
+    }
+    /// A menu that opens when a bar is clicked with the secondary button. `items` is given what the bar covers.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &Span) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// A name for screen readers.
@@ -150,7 +182,12 @@ impl<'a> ActivityBar<'a> {
         let below = Ruler::height(ui, t);
         let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(1.0);
         let width = free_width(ui, t.scaled(NARROWEST));
-        let sense = if self.range.is_some() { Sense::click_and_drag() } else { Sense::hover() };
+        let (s, c) = (ActivityBarSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
+        let sense = match (&self.range, &self.menu) {
+            (Some(_), _) => c.sense(true),
+            (None, Some(_)) => Sense::CLICK,
+            (None, None) => Sense::hover(),
+        };
         let (outer, mut r) = ui.allocate_exact_size(vec2(width, height + below), sense);
         // On whole pixels, so that bars of the same width look alike.
         let snap = |x: f32| ui.painter().round_to_pixel_center(x) - 0.5 / ui.pixels_per_point();
@@ -160,7 +197,7 @@ impl<'a> ActivityBar<'a> {
         if let Some(range) = &mut self.range
             && !self.whole.is_empty()
         {
-            let to = choose(ui, &r, scale, **range, t.scaled(GRAB));
+            let to = choose(ui, &c, &r, scale, **range, t.scaled(s.grab));
             if to != **range {
                 **range = to;
                 r.mark_changed();
@@ -177,21 +214,30 @@ impl<'a> ActivityBar<'a> {
         }
 
         let columns = self.columns(strip, ui.pixels_per_point());
-        self.bars(ui, t, scale, strip, &columns, band(range, self.whole));
+        self.bars(ui, t, &s, scale, strip, &columns, band(range, self.whole));
         Ruler::new(ui, t, &self.axis, scale).draw(ui, t, strip.bottom());
         if r.has_focus() {
             ui.painter().add(t.surface(strip.expand(FOCUS_ROOM), t.style.corner, Color32::TRANSPARENT, t.ring()));
         }
+        let under = |at: Pos2| columns.get(((at.x - strip.left()) / strip.width() * columns.len() as f32) as usize);
         if let Some(at) = r.hover_pos().filter(|at| strip.contains(*at) && !r.dragged())
-            && let Some(column) = columns.get(((at.x - strip.left()) / strip.width() * columns.len() as f32) as usize)
+            && let Some(column) = under(at)
         {
-            let what = self.text.as_ref().map_or_else(|| amount(column.amount), |text| text(column.bar));
-            let place = self.axis.describe(self.span(column.bar));
+            let said = self.tooltip.as_ref().map_or_else(
+                || {
+                    let what = self.text.as_ref().map_or_else(|| amount(column.amount), |text| text(column.bar));
+                    format!("{}\n{what}", self.axis.describe(self.span(column.bar)))
+                },
+                |tooltip| tooltip(column.bar),
+            );
             // It belongs to the bar rather than to the whole strip.
             let mut here = r.clone();
             here.interact_rect = Rect::from_x_y_ranges(at.x..=at.x, strip.y_range());
-            tell(ui, &here, &format!("{place}\n{what}"));
+            tell(ui, &here, &said);
         }
+        let bar = asked(&r, &self.menu).filter(|at| strip.contains(*at)).and_then(under).map(|column| self.span(column.bar));
+        let mut items = self.menu.take();
+        menu(ui, &r, bar, |bar| self.whole.covers(*bar), &mut items);
         r
     }
 
@@ -217,7 +263,8 @@ impl<'a> ActivityBar<'a> {
         Span::new(at(bar), at(bar + 1))
     }
 
-    fn bars(&self, ui: &Ui, t: &Theme, scale: Scale, strip: Rect, columns: &[Column], band: Option<Span>) {
+    #[expect(clippy::too_many_arguments)]
+    fn bars(&self, ui: &Ui, t: &Theme, s: &ActivityBarSizes, scale: Scale, strip: Rect, columns: &[Column], band: Option<Span>) {
         let (p, painter) = (&t.palette, ui.painter());
         let ends = band.map(|band| {
             let (from, to) = (scale.x(band.start()), scale.x(band.end()));
@@ -233,7 +280,7 @@ impl<'a> ActivityBar<'a> {
         let pixel = 1.0 / ui.pixels_per_point();
         let snap = |x: f32| (x / pixel).round() * pixel;
         let step = strip.width() / columns.len().max(1) as f32;
-        let gap = if step >= GAP_FROM { snap(GAP).max(pixel) } else { 0.0 };
+        let gap = if step >= GAP_FROM && s.gap > 0.0 { snap(s.gap).max(pixel) } else { 0.0 };
         let outside = p.accent.lerp_to_gamma(p.panel, OUTSIDE);
         let mut mesh = Mesh::default();
         let mut bar = |from: f32, to: f32, top: f32, color: Color32| {
@@ -262,7 +309,9 @@ impl<'a> ActivityBar<'a> {
         painter.add(Shape::mesh(mesh));
         painter.hline(strip.x_range(), strip.bottom(), Stroke::new(HAIRLINE, p.line));
         for x in ends.into_iter().flat_map(|(from, to)| [from, to]).filter(|x| strip.x_range().contains(*x)) {
-            painter.vline(x.clamp(strip.left() + EDGE / 2.0, strip.right() - EDGE / 2.0), strip.y_range(), Stroke::new(EDGE, p.accent));
+            // Never wider than the strip, where there would be no place for it.
+            let half = (s.edge / 2.0).min(strip.width() / 2.0);
+            painter.vline(x.max(strip.left() + half).min(strip.right() - half), strip.y_range(), Stroke::new(2.0 * half, p.accent));
         }
     }
 }
@@ -320,7 +369,7 @@ fn under(scale: Scale, band: Option<Span>, x: f32, grab: f32) -> Option<Held> {
 }
 
 /// The range after what the user did.
-fn choose(ui: &Ui, r: &Response, scale: Scale, range: Option<Span>, grab: f32) -> Option<Span> {
+fn choose(ui: &Ui, c: &Controls, r: &Response, scale: Scale, range: Option<Span>, grab: f32) -> Option<Span> {
     let (whole, id) = (scale.span, r.id.with("held"));
     let mut range = range;
     if r.drag_started_by(PointerButton::Primary)
@@ -346,9 +395,9 @@ fn choose(ui: &Ui, r: &Response, scale: Scale, range: Option<Span>, grab: f32) -
 
     let clicked = r.clicked().then(|| r.interact_pointer_pos()).flatten();
     if clicked.is_some() {
-        r.request_focus();
+        c.focus(r);
     }
-    if r.double_clicked() {
+    if c.double_clicked(r) {
         range = None;
     } else if let (Some(at), Some(chosen)) = (clicked, band(range, whole)) {
         let at = scale.value(at.x);
@@ -357,13 +406,13 @@ fn choose(ui: &Ui, r: &Response, scale: Scale, range: Option<Span>, grab: f32) -
         }
     }
 
-    let factor = zoom::pinch(ui, r);
+    let factor = zoom::pinch(ui, c, r);
     if factor != 1.0
         && let Some(at) = r.hover_pos()
     {
         range = zoom::zoomed(range.unwrap_or(whole), scale.value(at.x), factor, whole);
     }
-    range = zoom::keys(ui, r, range, whole, false);
+    range = zoom::keys(ui, c, r, range, whole, false);
 
     let over = r.hover_pos().and_then(|at| under(scale, band(range, whole), at.x, grab));
     let cursor = match (held.filter(|_| r.dragged()), over) {

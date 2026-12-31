@@ -48,7 +48,7 @@ const FURTHEST_OFFSET: i32 = 24 * 60 * 60;
 /// A stretch of time is written with a unit up to a minute, and like a clock from there on.
 const UNITS: [(i128, &str); 3] = [(1_000_000, "ms"), (1_000, "µs"), (1, "ns")];
 
-type Label<'a> = Rc<dyn Fn(i128, i128) -> String + 'a>;
+type Write<'a> = Rc<dyn Fn(i128, AxisPart) -> String + 'a>;
 type Offset<'a> = Rc<dyn Fn(i128) -> i32 + 'a>;
 
 /// What the values along a view are: a clock, elapsed time, positions or addresses. It decides where marks go and how values are written.
@@ -67,7 +67,7 @@ type Offset<'a> = Rc<dyn Fn(i128) -> i32 + 'a>;
 #[must_use = "an axis does nothing until it is given to a view"]
 pub struct Axis<'a> {
     kind: Kind<'a>,
-    label: Option<Label<'a>>,
+    write: Option<Write<'a>>,
 }
 
 #[derive(Clone, Default)]
@@ -77,6 +77,20 @@ enum Kind<'a> {
     Addresses,
     Elapsed,
     Clock(Option<Offset<'a>>),
+}
+
+/// What an [`Axis`] writes a value for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AxisPart {
+    /// A mark, this far from those beside it.
+    Mark(i128),
+    /// A value among others that are written this exactly, such as in a column. Its day is said elsewhere.
+    Time(i128),
+    /// The day that times beside it are of. Only a clock has these, and an empty text shows none.
+    Day,
+    /// A value on its own, written this exactly.
+    Moment(i128),
 }
 
 /// A place that is marked.
@@ -113,11 +127,11 @@ impl<'a> Axis<'a> {
     ///
     /// They are written in UTC unless there is an [`offset`](Self::offset), and the view says which it is.
     pub fn clock() -> Self {
-        Self { kind: Kind::Clock(None), label: None }
+        Self { kind: Kind::Clock(None), write: None }
     }
     /// Time since a moment of your choice, such as the start of a recording, in nanoseconds.
     pub fn elapsed() -> Self {
-        Self { kind: Kind::Elapsed, label: None }
+        Self { kind: Kind::Elapsed, write: None }
     }
     /// Places counted from 0, such as those of bytes in a file. This is the default of every view.
     pub fn positions() -> Self {
@@ -125,7 +139,7 @@ impl<'a> Axis<'a> {
     }
     /// Places written in hexadecimal and marked in powers of two, as suits memory.
     pub fn addresses() -> Self {
-        Self { kind: Kind::Addresses, label: None }
+        Self { kind: Kind::Addresses, write: None }
     }
 
     /// Writes a [`clock`](Self::clock) in another zone. `offset` is given a moment, in nanoseconds since 1970 in UTC, and returns how many
@@ -147,8 +161,30 @@ impl<'a> Axis<'a> {
     }
     /// Writes values in your own way. `label` is given a value and the distance between those around it, which says how exact to be. The
     /// marks stay where they are, and a clock no longer shows its zone.
-    pub fn label(mut self, label: impl Fn(i128, i128) -> String + 'a) -> Self {
-        self.label = Some(Rc::new(label));
+    pub fn label(self, label: impl Fn(i128, i128) -> String + 'a) -> Self {
+        self.write(move |value, part| match part {
+            AxisPart::Mark(exact) | AxisPart::Time(exact) | AxisPart::Moment(exact) => label(value, exact),
+            AxisPart::Day => String::new(),
+        })
+    }
+    /// The same, given what each value is written for. With it, dates can be as your users know them, from any time library:
+    ///
+    /// ```
+    /// use viewr_ops::{Axis, AxisPart};
+    ///
+    /// # fn format(moment: i128, pattern: &str) -> String { String::new() }
+    /// let clock = Axis::clock().write(|moment, part| match part {
+    ///     AxisPart::Mark(apart) if apart >= 86_400 * 1_000_000_000 => format(moment, "%d/%m/%Y"),
+    ///     AxisPart::Mark(_) => format(moment, "%H:%M"),
+    ///     AxisPart::Time(_) => format(moment, "%H:%M:%S"),
+    ///     AxisPart::Day => format(moment, "%d/%m/%Y"),
+    ///     _ => format(moment, "%d/%m/%Y %H:%M:%S"),
+    /// });
+    /// ```
+    ///
+    /// Give the axis its [`offset`](Self::offset) as well, so that its marks are on whole hours and days of the zone.
+    pub fn write(mut self, write: impl Fn(i128, AxisPart) -> String + 'a) -> Self {
+        self.write = Some(Rc::new(write));
         self
     }
 
@@ -160,25 +196,29 @@ impl<'a> Axis<'a> {
             Step::Months(months) => self.months(span, months, most),
             Step::Even(by, from) => self.even(span, by, from, most),
         };
-        let times = matches!((&self.kind, &self.label), (Kind::Clock(_), None)) && step.length() < DAY;
+        let times = matches!((&self.kind, &self.write), (Kind::Clock(_), None)) && step.length() < DAY;
         let dated = |at| times && self.local(at).rem_euclid(DAY) == 0;
-        places.into_iter().map(|at| Tick { at, label: self.write(at, step.length()), dated: dated(at) }).collect()
+        places.into_iter().map(|at| Tick { at, label: self.text(at, AxisPart::Mark(step.length())), dated: dated(at) }).collect()
     }
 
     /// The zone of a clock, and the date its marks begin on when they are times of day and it is not `dated` by one of them.
     pub(crate) fn caption(&self, span: Span, most: usize, dated: bool) -> Option<String> {
-        let (Kind::Clock(_), None) = (&self.kind, &self.label) else { return None };
+        let Kind::Clock(_) = &self.kind else { return None };
+        let of_day = self.step(apart(span, most)).length() < DAY;
+        if let Some(write) = &self.write {
+            return of_day.then(|| write(span.start(), AxisPart::Day)).filter(|day| !day.is_empty());
+        }
         let (first, last) = (self.ahead(span.start()), self.ahead(span.end().saturating_sub(1).max(span.start())));
         let zone = if first == last { zone(first) } else { format!("{} → {}", zone(first), zone(last)) };
         let day = self.local(span.start()).div_euclid(DAY);
-        Some(if !dated && self.step(apart(span, most)).length() < DAY { format!("{} {zone}", date(day)) } else { zone })
+        Some(if !dated && of_day { format!("{} {zone}", date(day)) } else { zone })
     }
 
     /// Both ends of a span in full, for what is said about it.
     pub(crate) fn describe(&self, span: Span) -> String {
         // Two digits of its length, but never less than a second for times.
         let exact = tenfold(span.len() / 10);
-        match (&self.kind, &self.label) {
+        match (&self.kind, &self.write) {
             (Kind::Clock(_), None) => {
                 let exact = exact.min(SECOND);
                 let [(from, from_zone), (to, to_zone)] = [span.start(), span.end()].map(|v| {
@@ -193,35 +233,41 @@ impl<'a> Axis<'a> {
             }
             (Kind::Elapsed, None) | (Kind::Elapsed | Kind::Clock(_), Some(_)) => {
                 let exact = exact.min(SECOND);
-                format!("{} – {}", self.write(nearest(span.start(), exact), exact), self.write(nearest(span.end(), exact), exact))
+                let text = |at| self.text(nearest(at, exact), AxisPart::Moment(exact));
+                format!("{} – {}", text(span.start()), text(span.end()))
             }
             // Of places that are counted, the last one is in it.
             _ => {
                 let last = span.end().saturating_sub(1).max(span.start());
-                if last == span.start() {
-                    self.write(last, 1)
-                } else {
-                    format!("{} – {}", self.write(span.start(), 1), self.write(last, 1))
-                }
+                let text = |at| self.text(at, AxisPart::Moment(1));
+                if last == span.start() { text(last) } else { format!("{} – {}", text(span.start()), text(last)) }
             }
         }
     }
 
     /// One value in full, rounded to `exact` for times.
     pub(crate) fn moment(&self, at: i128, exact: i128) -> String {
-        match (&self.kind, &self.label) {
+        match (&self.kind, &self.write) {
             (Kind::Clock(_), None) => format!("{} {} {}", date(self.local(at).div_euclid(DAY)), self.time(at, exact), zone(self.ahead(at))),
-            _ => self.time(at, exact),
+            _ => self.value(at, exact, AxisPart::Moment),
         }
     }
 
     /// The same without the date and the zone of a clock, for where those are said beside it.
     pub(crate) fn time(&self, at: i128, exact: i128) -> String {
         let exact = exact.clamp(1, SECOND);
-        match (&self.kind, &self.label) {
+        match (&self.kind, &self.write) {
             (Kind::Clock(_), None) => time(self.local(nearest(at, exact)).rem_euclid(DAY), exact),
-            (Kind::Clock(_) | Kind::Elapsed, _) => self.write(nearest(at, exact), exact),
-            _ => self.write(at, 1),
+            _ => self.value(at, exact, AxisPart::Time),
+        }
+    }
+
+    /// A single value for this part, rounded to `exact` for times.
+    fn value(&self, at: i128, exact: i128, part: impl Fn(i128) -> AxisPart) -> String {
+        let exact = exact.clamp(1, SECOND);
+        match self.kind {
+            Kind::Clock(_) | Kind::Elapsed => self.text(nearest(at, exact), part(exact)),
+            Kind::Positions | Kind::Addresses => self.text(at, part(1)),
         }
     }
 
@@ -251,11 +297,15 @@ impl<'a> Axis<'a> {
         }
     }
 
-    /// A value, beside others that are `step` apart.
-    fn write(&self, value: i128, step: i128) -> String {
-        if let Some(label) = &self.label {
-            return label(value, step);
+    /// A value for this part, as the app has it or in our own way.
+    fn text(&self, value: i128, part: AxisPart) -> String {
+        if let Some(write) = &self.write {
+            return write(value, part);
         }
+        let step = match part {
+            AxisPart::Mark(step) | AxisPart::Time(step) | AxisPart::Moment(step) => step,
+            AxisPart::Day => DAY,
+        };
         match self.kind {
             Kind::Positions => signed(value, grouped),
             Kind::Addresses => signed(value, |v| format!("0x{v:x}")),

@@ -4,12 +4,13 @@ mod layout;
 
 use super::{Overrides, ViewResponse};
 use crate::shared::{
-    DataColors, choose,
+    Controls, DataColors, choose,
+    controls::{pressed, steps},
     draw::{
-        self, HAIRLINE, STATUSES, dense, free_width, inside, keep_arrows, one_line, row_height, severity, small_font, status_mark, tell,
-        text_at, usable,
+        self, HAIRLINE, STATUSES, dense, free_width, inside, one_line, row_height, severity, small_font, status_mark, tell, text_at, usable,
     },
     menu::{Items, asked, menu},
+    sizes::{Change, sizes},
     zoom,
 };
 use layout::Places;
@@ -19,37 +20,28 @@ use std::{
 };
 use viewr::{
     Status, Theme,
-    egui::{
-        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
-    },
+    egui::{Color32, CursorIcon, Id, PointerButton, Pos2, Rect, Role, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
 };
 
 /// The height without anything that says otherwise, comfortable and compact, and the least.
 const HEIGHT: [f32; 2] = [320.0, 256.0];
 const LEAST: f32 = 60.0;
-/// The size of a node from its middle to its edge, how much that changes with the zoom, and how near the pointer must be.
-const NODE: f32 = 8.0;
+/// How much the size of a node changes with the zoom, and how near the pointer must be.
 const NODE_SIZES: std::ops::RangeInclusive<f32> = 0.45..=1.4;
 const REACH: f32 = 4.0;
-/// The size of the mark of a status, from its middle to its edge.
-const STATUS: f32 = 4.5;
-/// The space between a node and its name, and at the edges when everything is shown.
-const BELOW: f32 = 3.0;
-const EDGES: f32 = 36.0;
+/// The line around the mark of a status, which sets it off from the node.
+const RIM: f32 = 2.0;
+/// The space between the kinds in the legend.
 const BETWEEN: f32 = 14.0;
-/// The widest a name is, and the most that are drawn.
-const NAME: f32 = 150.0;
+/// The most names that are drawn.
 const MOST_NAMES: usize = 300;
 /// How far the zoom goes, and how far it goes by itself to show everything.
 const ZOOMS: std::ops::RangeInclusive<f32> = 0.02..=6.0;
 const LARGEST_FIT: f32 = 1.3;
 /// How much a press of a key magnifies.
 const PRESS: f32 = 1.4;
-/// The size of the head of an arrow, and of the loop of what links to itself.
-const HEAD: f32 = 6.0;
+/// The size of the loop of what links to itself.
 const LOOP: f32 = 9.0;
-/// The width of links, and of those of what is chosen.
-const CHOSEN: f32 = 2.0;
 /// How strong the colour is of what has nothing to do with the chosen node.
 const FAINT: f32 = 0.3;
 /// How much of the background is behind a name.
@@ -89,19 +81,48 @@ pub struct Graph<'a, K = usize> {
     link: Box<dyn Fn(usize) -> (usize, usize) + 'a>,
     link_text: Of<'a, String>,
     link_status: Of<'a, Option<Status>>,
+    link_color: Of<'a, Option<Color32>>,
+    link_tooltip: Of<'a, String>,
     arrows: bool,
     status: Of<'a, Option<Status>>,
     kinds: &'a [&'a str],
     kind: Of<'a, usize>,
+    color: Of<'a, Option<Color32>>,
+    tooltip: Of<'a, String>,
     selected: Option<&'a mut Option<K>>,
     menu: Option<Items<'a, K>>,
     height: Option<f32>,
     empty: String,
     name: String,
+    controls: Controls,
+    sizes: Change<'a, GraphSizes>,
     over: Overrides,
 }
 
-view!(id ['a, K] Graph<'a, K>);
+view!(id ['a, K] Graph<'a, K>, GraphSizes);
+controls!(['a, K] Graph<'a, K>);
+
+sizes! {
+    /// The sizes of what a [`Graph`] draws.
+    GraphSizes {
+        /// A node, from its middle to its edge. It gets a little larger and smaller with the zoom.
+        node: 8.0,
+        /// The mark of a status, from its middle to its edge.
+        status: 4.5,
+        /// The widest that a name gets.
+        name_width: 150.0,
+        /// The space between a node and its name.
+        name_gap: 3.0,
+        /// The space at the edges when everything is shown.
+        edges: 36.0,
+        /// The head of an arrow.
+        arrow: 6.0,
+        /// The thickness of a link.
+        line: 1.0,
+        /// The thickness of the line around the chosen node, and of links that belong to it or have a status.
+        chosen: 2.0,
+    }
+}
 
 impl<'a> Graph<'a> {
     /// This many nodes. `name` gives the name of one by its index.
@@ -114,15 +135,21 @@ impl<'a> Graph<'a> {
             link: Box::new(|_| (0, 0)),
             link_text: None,
             link_status: None,
+            link_color: None,
+            link_tooltip: None,
             arrows: true,
             status: None,
             kinds: &[],
             kind: None,
+            color: None,
+            tooltip: None,
             selected: None,
             menu: None,
             height: None,
             empty: String::new(),
             name: String::new(),
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -132,7 +159,7 @@ impl<'a, K> Graph<'a, K> {
     /// The key your app knows a node by, given its index. With it, nodes stay in place when others come and go. Call this before
     /// [`select`](Self::select) and [`menu`](Self::menu).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> Graph<'a, L> {
-        let Self { count, node, links, link, link_text, link_status, arrows, status, kinds, kind, height, empty, name, over, .. } = self;
+        let Self { count, node, links, link, link_text, link_status, link_color, link_tooltip, arrows, status, .. } = self;
         let key = Box::new(key);
         Graph {
             count,
@@ -142,16 +169,22 @@ impl<'a, K> Graph<'a, K> {
             link,
             link_text,
             link_status,
+            link_color,
+            link_tooltip,
             arrows,
             status,
-            kinds,
-            kind,
+            kinds: self.kinds,
+            kind: self.kind,
+            color: self.color,
+            tooltip: self.tooltip,
             selected: None,
             menu: None,
-            height,
-            empty,
-            name,
-            over,
+            height: self.height,
+            empty: self.empty,
+            name: self.name,
+            controls: self.controls,
+            sizes: self.sizes,
+            over: self.over,
         }
     }
     /// This many links. `link` gives the indices of the nodes that one goes from and to.
@@ -169,6 +202,16 @@ impl<'a, K> Graph<'a, K> {
         self.link_status = Some(Box::new(status));
         self
     }
+    /// The colour of a link, in place of that of its status. `None` keeps that.
+    pub fn link_color(mut self, color: impl Fn(usize) -> Option<Color32> + 'a) -> Self {
+        self.link_color = Some(Box::new(color));
+        self
+    }
+    /// The whole tooltip of a link, in place of the names of its nodes and [`link_text`](Self::link_text). An empty one is not shown.
+    pub fn link_tooltip<S: Into<String>>(mut self, tooltip: impl Fn(usize) -> S + 'a) -> Self {
+        self.link_tooltip = Some(Box::new(move |i| tooltip(i).into()));
+        self
+    }
     /// Whether links are arrows, which they are by default.
     pub fn arrows(mut self, arrows: bool) -> Self {
         self.arrows = arrows;
@@ -178,6 +221,16 @@ impl<'a, K> Graph<'a, K> {
     pub fn kinds(mut self, names: &'a [&'a str], kind: impl Fn(usize) -> usize + 'a) -> Self {
         self.kinds = names;
         self.kind = Some(Box::new(kind));
+        self
+    }
+    /// The colour of a node, in place of that of its kind. `None` keeps that.
+    pub fn color(mut self, color: impl Fn(usize) -> Option<Color32> + 'a) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+    /// The whole tooltip of a node, in place of its name and kind. An empty one is not shown.
+    pub fn tooltip<S: Into<String>>(mut self, tooltip: impl Fn(usize) -> S + 'a) -> Self {
+        self.tooltip = Some(Box::new(move |i| tooltip(i).into()));
         self
     }
     /// The status of a node, drawn as a mark beside it.
@@ -255,12 +308,13 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let mut out = ViewResponse { selected: false, opened: None };
+        let (s, c) = (GraphSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let width = free_width(ui, t.scaled(LEAST));
         let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(t.scaled(LEAST));
-        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &small_font(t)) + t.scaled(BELOW) };
+        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &small_font(t)) + t.scaled(s.name_gap) };
         let (_, outer) = ui.allocate_space(vec2(width, height));
         let view = outer.with_min_y(outer.top() + legend);
-        let r = ui.interact(view, id, Sense::click_and_drag());
+        let r = ui.interact(view, id, c.sense(true));
 
         // A link to a node that is not there is left out, and keeps its number.
         let all: Vec<_> = (0..self.links).map(|i| (i, (self.link)(i))).filter(|(_, (a, b))| *a < self.count && *b < self.count).collect();
@@ -275,9 +329,9 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
         let camera_id = id.with("camera");
         let own: Option<Camera> = ui.data(|d| d.get_temp(camera_id)).unwrap_or_default();
-        let fit = Camera::on(places.bounds(), view, t.scaled(EDGES));
+        let fit = Camera::on(places.bounds(), view, t.scaled(s.edges));
         let mut camera = own;
-        let size = |camera: Camera| t.scaled(NODE) * camera.zoom.clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
+        let size = |camera: Camera| t.scaled(s.node) * camera.zoom.clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
         let near = |places: &Places<K>, camera: Camera, at: Pos2| {
             nearest(places.at.iter().map(|place| camera.place(*place, view)), at, size(camera) + t.scaled(REACH))
         };
@@ -307,7 +361,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 Held::Plane(point) => camera = Some(Camera { middle: point - (at - view.center()) / now.zoom, ..now }),
             }
         }
-        let pinch = zoom::pinch(ui, &r) as f32;
+        let pinch = zoom::pinch(ui, &c, &r) as f32;
         if pinch != 1.0
             && let Some(at) = r.hover_pos()
         {
@@ -316,18 +370,15 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
         let known: Option<K> = ui.data(|d| d.get_temp(id.with("known"))).unwrap_or_default();
         let mut show = chosen.map(|i| &keys[i]) != known.as_ref();
-        if r.has_focus() {
-            keep_arrows(ui, id, true, true);
-            let (steps, zoomed, home, enter) = ui.input_mut(|i| {
-                let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key);
-                let directions =
-                    [(Key::ArrowRight, Vec2::RIGHT), (Key::ArrowLeft, Vec2::LEFT), (Key::ArrowDown, Vec2::DOWN), (Key::ArrowUp, Vec2::UP)];
-                let steps: Vec<_> = directions.into_iter().flat_map(|(key, to)| std::iter::repeat_n(to, count(key))).collect();
-                let zoomed = (count(Key::Plus) + count(Key::Equals)) as i32 - count(Key::Minus) as i32;
-                (steps, zoomed, count(Key::Home) > 0, count(Key::Enter) > 0)
+        if c.focused(ui, &r, true, true) {
+            let (moves, zoomed, home, enter) = ui.input_mut(|i| {
+                let directions = [(&c.right, Vec2::RIGHT), (&c.left, Vec2::LEFT), (&c.down, Vec2::DOWN), (&c.up, Vec2::UP)];
+                let moves: Vec<_> = directions.into_iter().flat_map(|(keys, to)| std::iter::repeat_n(to, pressed(i, keys))).collect();
+                let zoomed = if c.zoom { steps(i, &c.zoom_in, &c.zoom_out) } else { 0 };
+                (moves, zoomed, pressed(i, &c.everything) > 0, pressed(i, &c.open) > 0)
             });
-            if self.selected.is_some() && !steps.is_empty() {
-                for to in steps {
+            if self.selected.is_some() && !moves.is_empty() {
+                for to in moves {
                     let from = chosen.map_or(camera.unwrap_or(fit).middle, |i| places.at[i]);
                     let next = towards(&places.at, from, to, chosen);
                     if next.is_some() || chosen.is_none() {
@@ -349,13 +400,13 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         }
         // egui also takes Enter for a click, but that has no place.
         if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
-            r.request_focus();
+            c.focus(&r);
             let at = near(&places, camera.unwrap_or(fit), at);
             if self.selected.is_some() {
                 chosen = at;
                 out.selected |= choose(at.map(|i| keys[i].clone()), &mut self.selected);
             }
-            if r.double_clicked() {
+            if c.double_clicked(&r) {
                 match at {
                     Some(i) => out.opened = Some(keys[i].clone()),
                     None => camera = None,
@@ -364,7 +415,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         }
         let menu_at = asked(&r, &self.menu).and_then(|at| near(&places, camera.unwrap_or(fit), at));
         if menu_at.is_some() {
-            r.request_focus();
+            c.focus(&r);
             if self.selected.is_some() {
                 chosen = menu_at;
                 out.selected |= choose(menu_at.map(|i| keys[i].clone()), &mut self.selected);
@@ -372,7 +423,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         }
         // What was chosen by the app or the keys is brought into view.
         if let (Some(i), Some(now), true) = (chosen, camera, show)
-            && !view.shrink(t.scaled(EDGES).min(view.size().min_elem() / 4.0)).contains(now.place(places.at[i], view))
+            && !view.shrink(t.scaled(s.edges).min(view.size().min_elem() / 4.0)).contains(now.place(places.at[i], view))
         {
             camera = Some(Camera { middle: places.at[i], ..now });
         }
@@ -409,11 +460,11 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 }
             }
             let over = pointer.filter(|_| hovered.is_none());
-            let linked = self.draw_links(&inside, t, &at, &all, about, size(camera), over);
-            self.nodes(&inside, t, &at, &near, (chosen, hovered), size(camera), links.as_slice());
+            let linked = self.draw_links(&inside, t, &s, &at, &all, about, size(camera), over);
+            self.nodes(&inside, t, &s, &at, &near, (chosen, hovered), size(camera), links.as_slice());
             linked
         };
-        self.legend(ui, t, outer);
+        self.legend(ui, t, &s, outer);
         if self.count == 0 {
             draw::nothing(ui, t, view, &self.empty);
         }
@@ -423,15 +474,22 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         if let Some(i) = hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             here.interact_rect = Rect::from_center_size(at[i], Vec2::splat(2.0 * size(camera)));
-            let kind = self.kind.as_ref().and_then(|kind| self.kinds.get(kind(i))).map(|kind| format!("\n{kind}")).unwrap_or_default();
-            tell(ui, &here, &format!("{}{kind}", (self.node)(i)));
+            let say = || {
+                let kind = self.kind.as_ref().and_then(|kind| self.kinds.get(kind(i))).map(|kind| format!("\n{kind}"));
+                format!("{}{}", (self.node)(i), kind.unwrap_or_default())
+            };
+            tell(ui, &here, &self.tooltip.as_ref().map_or_else(say, |tooltip| tooltip(i)));
         } else if r.dragged() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else if let (Some(i), Some(at), Some(text)) = (linked, pointer, &self.link_text) {
-            let (from, to) = (self.link)(i);
+        } else if let (Some(i), Some(at)) = (linked, pointer) {
             here.interact_rect = Rect::from_center_size(at, Vec2::splat(2.0 * REACH));
-            let arrow = if self.arrows { "→" } else { "–" };
-            tell(ui, &here, &format!("{} {arrow} {}\n{}", (self.node)(from), (self.node)(to), text(i)));
+            if let Some(tooltip) = &self.link_tooltip {
+                tell(ui, &here, &tooltip(i));
+            } else if let Some(text) = &self.link_text {
+                let (from, to) = (self.link)(i);
+                let arrow = if self.arrows { "→" } else { "–" };
+                tell(ui, &here, &format!("{} {arrow} {}\n{}", (self.node)(from), (self.node)(to), text(i)));
+            }
         }
         menu(ui, &r, menu_at.map(|i| keys[i].clone()), |key| keys.contains(key), &mut self.menu);
         out
@@ -443,6 +501,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         &self,
         ui: &Ui,
         t: &Theme,
+        s: &GraphSizes,
         at: &[Pos2],
         links: &[(usize, (usize, usize))],
         about: Option<usize>,
@@ -462,8 +521,9 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 continue;
             }
             let status = STATUSES[severity];
-            let color = status.map_or(p.muted, |s| s.color(t)).gamma_multiply(if about.is_none() || own { 0.8 } else { FAINT });
-            let stroke = Stroke::new(if own || status.is_some() { CHOSEN } else { HAIRLINE }, color);
+            let color = self.link_color.as_ref().and_then(|color| color(i)).unwrap_or(status.map_or(p.muted, |s| s.color(t)));
+            let color = color.gamma_multiply(if about.is_none() || own { 0.8 } else { FAINT });
+            let stroke = Stroke::new(if own || status.is_some() { s.chosen } else { s.line }, color);
             // The one on top counts, of those that are equally near.
             let mut reach = |far: f32| {
                 if far <= nearest.0 {
@@ -480,7 +540,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             pointer.into_iter().for_each(|pointer| reach(pointer.distance(nearest_on(from, to, pointer))));
             let along = (to - from).normalized();
             let tip = to - along * (node + HAIRLINE);
-            let head = t.scaled(HEAD);
+            let head = t.scaled(s.arrow);
             if self.arrows && from.distance(to) > 2.0 * node + head {
                 let (back, side) = (tip - along * head, along.rot90() * head * 0.45);
                 painter.line_segment([from, back], stroke);
@@ -497,6 +557,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         &self,
         ui: &Ui,
         t: &Theme,
+        s: &GraphSizes,
         at: &[Pos2],
         near: &[bool],
         (chosen, hovered): (Option<usize>, Option<usize>),
@@ -510,7 +571,8 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         for i in &shown {
             let (i, c) = (*i, at[*i]);
             let kind = self.kind.as_ref().map(|kind| kind(i));
-            let color = kind.map_or(p.accent, |kind| colors.series(kind));
+            let own = self.color.as_ref().and_then(|color| color(i));
+            let color = own.unwrap_or_else(|| kind.map_or(p.accent, |kind| colors.series(kind)));
             // Mixed rather than seen through, or the links would show behind it.
             let color = if near[i] { color } else { color.lerp_to_gamma(p.panel, 1.0 - FAINT) };
             ui.painter().add(shape(kind.unwrap_or(0), c, size + HAIRLINE, p.panel));
@@ -519,15 +581,15 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 serious.push((severity(Some(status)), c + vec2(size, -size), status.color(t)));
             }
             if chosen == Some(i) {
-                ui.painter().circle_stroke(c, size + 2.0 * CHOSEN, Stroke::new(CHOSEN, p.text));
+                ui.painter().circle_stroke(c, size + 2.0 * s.chosen, Stroke::new(s.chosen, p.text));
             }
             taken.push(Rect::from_center_size(c, Vec2::splat(2.0 * size)));
         }
         // On top of all nodes, the most serious last, so that none is hidden by one that matters less.
         serious.sort_by_key(|(severity, ..)| *severity);
         for (severity, c, color) in serious {
-            let r = t.scaled(STATUS);
-            ui.painter().add(status_mark(STATUSES[severity], c, r + CHOSEN, p.panel));
+            let r = t.scaled(s.status);
+            ui.painter().add(status_mark(STATUSES[severity], c, r + RIM, p.panel));
             ui.painter().add(status_mark(STATUSES[severity], c, r, color));
         }
 
@@ -540,8 +602,8 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         shown.sort_by_key(|i| (chosen != Some(*i) && hovered != Some(*i), !near[*i], std::cmp::Reverse(degree[*i]), *i));
         for i in shown.into_iter().take(MOST_NAMES) {
             let color = if near[i] { p.text } else { p.muted.gamma_multiply(0.6) };
-            let name = one_line(ui, &(self.node)(i), small.clone(), color, t.scaled(NAME));
-            let top = at[i] + vec2(-name.size().x / 2.0, size + t.scaled(BELOW));
+            let name = one_line(ui, &(self.node)(i), small.clone(), color, t.scaled(s.name_width));
+            let top = at[i] + vec2(-name.size().x / 2.0, size + t.scaled(s.name_gap));
             let rect = Rect::from_min_size(top, name.size());
             let own = chosen == Some(i) || hovered == Some(i);
             if own || !taken.iter().any(|other| other.intersects(rect)) {
@@ -553,17 +615,17 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         }
     }
 
-    fn legend(&self, ui: &Ui, t: &Theme, outer: Rect) {
+    fn legend(&self, ui: &Ui, t: &Theme, s: &GraphSizes, outer: Rect) {
         let (small, colors) = (small_font(t), DataColors::new(t));
         let (mut left, middle) = (outer.left(), outer.top() + row_height(ui, &small) / 2.0);
-        let mark = t.scaled(NODE) * 0.6;
+        let mark = t.scaled(s.node) * 0.6;
         for (i, kind) in self.kinds.iter().enumerate() {
             let room = outer.right() - left - 2.0 * mark;
             if room < 4.0 * mark {
                 break;
             }
             ui.painter().add(shape(i, pos2(left + mark, middle), mark, colors.series(i)));
-            left += 2.0 * mark + t.scaled(BELOW) * 2.0;
+            left += 2.0 * mark + t.scaled(s.name_gap) * 2.0;
             left += text_at(ui, pos2(left, middle), kind, small.clone(), t.palette.muted, room) + t.scaled(BETWEEN);
         }
     }

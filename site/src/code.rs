@@ -62,9 +62,10 @@ impl Chain {
 
 /// What the code takes from viewr and from viewr-ops by its name.
 const VIEWR: [&str; 9] = ["Column", "Density", "Fonts", "MenuItem", "Palette", "Sort", "Status", "Style", "Theme"];
-const OPS: [&str; 17] = [
+const OPS: [&str; 18] = [
     "ActivityBar",
     "Axis",
+    "AxisPart",
     "Events",
     "Extremes",
     "Graph",
@@ -99,7 +100,7 @@ fn has(code: &str, name: &str) -> bool {
 
 /// A whole function, with the names it uses.
 pub fn function(items: &str, name: &str, parameters: &[&str], body: &str) -> String {
-    let body = body.replace("Color32::", "egui::Color32::");
+    let body = body.replace("Color32::", "egui::Color32::").replace("Key::", "egui::Key::");
     let words = [items, &body, &parameters.join(" ")].join("\n");
     let used = |names: &[&'static str]| -> Vec<&str> { names.iter().copied().filter(|name| has(&words, name)).collect() };
     let mut viewr = used(&VIEWR);

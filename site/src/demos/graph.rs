@@ -1,4 +1,4 @@
-use super::{Demo, Height, Own};
+use super::{ACCENT, Changes, Demo, Height, Own, STILL, TOOLTIPS};
 use crate::{
     code::{Chain, function, with},
     samples::network::{KINDS, LINKS, NODES},
@@ -22,6 +22,7 @@ pub struct GraphDemo {
     chosen: Option<usize>,
     menu: bool,
     height: Height,
+    changes: Changes,
     own: Own,
 }
 
@@ -36,6 +37,7 @@ impl Default for GraphDemo {
             chosen: None,
             menu: true,
             height: Height { on: true, points: 380.0 },
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -58,6 +60,12 @@ impl Demo for GraphDemo {
                 }
             } => MENU);
             self.height.on => height(self.height.points);
+            self.changes.sizes => sizes(|s| (s.node, s.arrow) = (14.0, 10.0) => "|s| (s.node, s.arrow) = (14.0, 10.0)");
+            self.changes.colors => color(|i| (NODES[i].1 == 3).then_some(ACCENT) => "|i| (NODES[i].1 == 3).then_some(Color32::from_rgb(214, 112, 48))");
+            self.changes.colors => link_color(|i| (LINKS[i].0 == 8).then_some(ACCENT) => "|i| (LINKS[i].0 == 8).then_some(Color32::from_rgb(214, 112, 48))");
+            self.changes.tooltips => tooltip(|i| format!("{} ({})", NODES[i].0, KINDS[NODES[i].1]) => "|i| format!(\"{} ({})\", NODES[i].0, KINDS[NODES[i].1])");
+            self.changes.tooltips => link_tooltip(|i| LINKS[i].2 => "|i| LINKS[i].2");
+            self.changes.controls => controls(|c| (c.drag, c.zoom) = (false, false) => "|c| (c.drag, c.zoom) = (false, false)");
         );
         own!(graph, code, self.own);
         if let Some(node) = graph.show(ui).opened {
@@ -83,6 +91,7 @@ impl Demo for GraphDemo {
         Switch::new(&mut self.arrows, "Arrows").show(ui);
         Switch::new(&mut self.selects, "Can choose a node").show(ui);
         Switch::new(&mut self.menu, "A menu on right-click").show(ui);
+        self.changes.options(ui, ["Larger nodes and arrows", "What is outside in orange", TOOLTIPS, STILL]);
         self.height.option(ui, 200.0..=600.0);
         self.own.options(ui);
     }
@@ -98,6 +107,7 @@ impl GraphDemo {
             arrows: on(3),
             selects: on(4),
             height: Height { on: on(5), points: 380.0 },
+            changes: Changes::all(on(6)),
             own: Own::some(on(6)),
             menu: on(7),
             ..Self::default()

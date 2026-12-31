@@ -179,3 +179,86 @@ fn it_opens_in_a_view_where_nothing_can_be_chosen_and_for_the_most_serious_of_se
     }
     assert_eq!(opened, Some(20));
 }
+
+/// Clicks there with the secondary button in a view that is given a place to note what its menu was for. Returns that, also a while later.
+fn asked<K: Clone + PartialEq + std::fmt::Debug>(at: Pos2, mut draw: impl FnMut(&mut Ui, &mut dyn FnMut(&K))) -> Option<K> {
+    let ctx = with(Theme::default());
+    let mut opened = None;
+    for (i, input) in [vec![], vec![]].into_iter().chain(secondary(at)).chain([vec![], vec![]]).enumerate() {
+        opened = None;
+        _ = frame(&ctx, i as f64 * 0.05, input, |ui| draw(ui, &mut |key: &K| opened = Some(key.clone())));
+    }
+    opened
+}
+
+#[test]
+fn that_of_a_cell_chooses_it() {
+    let mut chosen = None;
+    let mut at = |at| {
+        asked(at, |ui, note| {
+            _ = Matrix::new(3, 5, |_, _| 1.0).select(&mut chosen).menu(|_, cell| note(cell)).show(ui);
+        })
+    };
+    assert_eq!(at(pos2(80.0, 30.0)), Some((1, 1)));
+    assert_eq!(at(pos2(900.0, 30.0)), None, "beside them");
+    assert_eq!(chosen, Some((1, 1)));
+}
+
+#[test]
+fn that_of_a_moment_chooses_it() {
+    let lines = [Line::new("", 11, |i| (i as i128 * 100, 1.0))];
+    let mut chosen = None;
+    let moment = asked(pos2(600.0, 80.0), |ui, note| {
+        _ = LineChart::new(&lines).side(0.0).select(&mut chosen).menu(|_, moment| note(moment)).show(ui);
+    });
+    assert_eq!((moment, chosen), (Some(600), Some(600)));
+    let moment = asked(pos2(600.0, 80.0), |ui, note| _ = LineChart::new(&lines).side(0.0).menu(|_, moment| note(moment)).show(ui));
+    assert_eq!(moment, Some(600), "also where none can be chosen");
+}
+
+#[test]
+fn that_of_a_bar_is_for_what_it_covers_and_leaves_the_range_alone() {
+    let mut range = Some(Span::new(100, 300));
+    let with_range = asked(pos2(450.0, 20.0), |ui, note| {
+        _ = ActivityBar::new(0..1000, 10, |_| 1.0).range(&mut range).menu(|_, bar| note(bar)).show(ui);
+    });
+    let without = asked(pos2(450.0, 20.0), |ui, note| _ = ActivityBar::new(0..1000, 10, |_| 1.0).menu(|_, bar| note(bar)).show(ui));
+    assert_eq!((with_range, without, range), (Some(Span::new(400, 500)), Some(Span::new(400, 500)), Some(Span::new(100, 300))));
+    let below = asked(pos2(450.0, 50.0), |ui, note| _ = ActivityBar::new(0..1000, 10, |_| 1.0).menu(|_, bar| note(bar)).show(ui));
+    assert_eq!(below, None);
+}
+
+#[test]
+fn that_of_bytes_is_for_those_that_are_chosen_or_the_one_under_the_pointer() {
+    let regions = [Region::new(0x1000..0x1010, "header"), Region::new(0x1004..0x1008, "length")];
+    let ask = |at: Pos2, mut chosen: Option<Span>| {
+        let bytes = asked(at, |ui, note| {
+            let hex = HexView::new(64, |i| Some(i as u8)).start(0x1000).regions(&regions);
+            _ = hex.select(&mut chosen).menu(|_, bytes| note(bytes)).show(ui);
+        });
+        assert!(bytes.is_none() || bytes == chosen, "{bytes:?} {chosen:?}");
+        bytes
+    };
+    let first = (0..200).map(|x| pos2(x as f32, 10.0)).find(|at| ask(*at, None) == Some(Span::new(0x1000, 0x1001))).unwrap();
+    let (all, others) = (Span::new(0x1000, 0x1020), Span::new(0x1010, 0x1012));
+    assert_eq!(ask(first, Some(all)), Some(all));
+    assert_eq!(ask(first, Some(others)), Some(Span::new(0x1000, 0x1001)));
+    assert_eq!(ask(pos2(990.0, 10.0), Some(others)), Some(Span::new(0x1000, 0x1010)), "by the name of a region");
+    assert_eq!(ask(pos2(first.x, 390.0), Some(others)), None, "below the last row");
+}
+
+#[test]
+fn one_that_is_open_goes_with_what_it_is_for() {
+    let ctx = with(Theme::default());
+    let (mut time, mut opened) = (0.0, 0);
+    let mut draw = |rows: usize, input: Vec<Event>| {
+        time += 0.05;
+        opened = 0;
+        _ = frame(&ctx, time, input, |ui| _ = Matrix::new(rows, 5, |_, _| 1.0).menu(|_, _| opened += 1).show(ui));
+        opened > 0
+    };
+    draw(3, vec![]);
+    secondary(pos2(80.0, 55.0)).into_iter().for_each(|input| _ = draw(3, input));
+    assert!(draw(3, vec![]));
+    assert!(!draw(2, vec![]) && !draw(3, vec![]), "its row is gone");
+}

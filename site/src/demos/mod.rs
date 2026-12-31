@@ -32,9 +32,9 @@ pub use parts::{GROUPS, PARTS};
 
 use viewr::{
     Dropdown, FormField, Slider, Style, Switch,
-    egui::{Color32, Response, Ui},
+    egui::{Color32, Key, Response, Ui},
 };
-use viewr_ops::Axis;
+use viewr_ops::{Axis, Controls};
 
 /// A view with its options.
 pub trait Demo {
@@ -77,6 +77,47 @@ impl Own {
 /// How a built-in style or palette is written: `Teal dark` is `Palette::TEAL_DARK`.
 fn constant(of: &str, name: &str) -> String {
     format!("{of}::{}", name.to_uppercase().replace(' ', "_"))
+}
+
+/// What a demo changes about how its view looks and works.
+#[derive(Clone, Default)]
+struct Changes {
+    sizes: bool,
+    colors: bool,
+    tooltips: bool,
+    controls: bool,
+}
+
+impl Changes {
+    /// Draws an option for each that has a label.
+    fn options(&mut self, ui: &mut Ui, [sizes, colors, tooltips, controls]: [&str; 4]) {
+        for (on, label) in
+            [(&mut self.sizes, sizes), (&mut self.colors, colors), (&mut self.tooltips, tooltips), (&mut self.controls, controls)]
+        {
+            if !label.is_empty() {
+                Switch::new(on, label).show(ui);
+            }
+        }
+    }
+    #[cfg(test)]
+    fn all(on: bool) -> Self {
+        Self { sizes: on, colors: on, tooltips: on, controls: on }
+    }
+}
+
+/// How that is said where it is the same in several demos.
+const TOOLTIPS: &str = "Its own tooltips";
+const STILL: &str = "No dragging or zooming";
+const WALKS: &str = "Also moves with J and K";
+const WALKS_CODE: &str = "|c| {
+            c.up.push(Key::K);
+            c.down.push(Key::J);
+        }";
+
+/// Lets J and K do what the arrows down and up do.
+fn walks(c: &mut Controls) {
+    c.up.push(Key::K);
+    c.down.push(Key::J);
 }
 
 fn field(ui: &mut Ui, label: &str, component: impl FnOnce(&mut Ui) -> Response) {

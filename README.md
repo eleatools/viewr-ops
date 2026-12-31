@@ -42,7 +42,8 @@ viewr-ops = "0.1"
 
 - **Your app keeps the data.** A view takes a count and a function that returns the item at an index. It only draws: collecting and parsing are up to your app.
 - **Your app keeps the range and the selection.** Views that are given the same ones move together and show the same choice.
-- **Your app fills the menus.** `Stream`, `Timeline` and `Graph` open them on a right-click, and say which item they are for.
+- **Your app fills the menus.** Every view opens them on a right-click, and says which item they are for.
+- **Everything has a default that your app can change:** `sizes`, the `color` and `tooltip` of an item, how an axis writes dates, and with `controls` what the mouse and the keys do.
 - **An `Axis` says what values are:** a clock, elapsed time, positions or addresses. They are whole numbers, exact to the nanosecond and to the last 64-bit address.
 
 ## Built on viewr

@@ -2,35 +2,27 @@
 
 use super::Overrides;
 use crate::shared::{
-    Axis, DataColors, Fold, Levels, Ruler, Scale, Span,
+    Axis, Controls, DataColors, Fold, Levels, Ruler, Scale, Span, choose,
     draw::{self, HAIRLINE, dense, free_width, inside, one_line, row_height, small_font, text_at, usable},
-    first, number,
+    first,
+    menu::{Items, asked, menu},
+    number,
+    sizes::{Change, sizes},
     zoom::{self, Shown},
 };
 use std::sync::Arc;
 use viewr::{
     Status, Theme,
-    egui::{Color32, Id, PointerButton, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2},
+    egui::{Color32, Id, PointerButton, Rect, Role, Shape, Stroke, Ui, WidgetInfo, pos2, vec2},
 };
 
 /// The height without the axis and the names, comfortable and compact.
 const HEIGHT: [f32; 2] = [160.0, 128.0];
 const NARROWEST: f32 = 60.0;
-/// The thickness of lines, and the size of the dot of a value on its own and of the one beside the pointer.
-const LINE: f32 = 1.6;
-const DOT: f32 = 2.0;
-const POINT: f32 = 3.5;
-/// The space between the values at the side and the chart, and between the names above it.
-const BESIDE: f32 = 8.0;
-const BETWEEN: f32 = 16.0;
-const SWATCH: f32 = 9.0;
-/// The height that each mark at the side takes, at least.
-const APART: f32 = 34.0;
 /// The space above the highest value and below the lowest, as a part of what lies between them.
 const AROUND: f64 = 0.06;
-/// The dashes of a threshold.
-const DASH: f32 = 5.0;
-const DASH_GAP: f32 = 4.0;
+/// The least length of the dashes of a threshold and of the space between two, or there would be no end to them.
+const LEAST_DASH: f32 = 1.0;
 /// How strong the line at the pointer is.
 const POINTER: f32 = 0.6;
 
@@ -160,16 +152,22 @@ pub struct Threshold {
     value: f64,
     name: String,
     status: Option<Status>,
+    color: Option<Color32>,
 }
 
 impl Threshold {
     /// A level with this name.
     pub fn new(value: f64, name: impl Into<String>) -> Self {
-        Self { value, name: name.into(), status: None }
+        Self { value, name: name.into(), status: None, color: None }
     }
     /// Draws it in the colour of a status.
     pub fn status(mut self, status: Status) -> Self {
         self.status = Some(status);
+        self
+    }
+    /// Its colour, in place of that of its status.
+    pub fn color(mut self, color: Color32) -> Self {
+        self.color = Some(color);
         self
     }
 }
@@ -217,16 +215,44 @@ pub struct LineChart<'a> {
     whole: Option<Span>,
     range: Option<&'a mut Option<Span>>,
     selected: Option<&'a mut Option<i128>>,
+    menu: Option<Items<'a, i128>>,
     between: Option<(f64, f64)>,
     values: Option<Box<dyn Fn(f64) -> String + 'a>>,
     side: Option<f32>,
     height: Option<f32>,
     empty: String,
     name: String,
+    controls: Controls,
+    sizes: Change<'a, LineChartSizes>,
     over: Overrides,
 }
 
-view!(id ['a] LineChart<'a>);
+view!(id ['a] LineChart<'a>, LineChartSizes);
+controls!(['a] LineChart<'a>);
+
+sizes! {
+    /// The sizes of what a [`LineChart`] draws.
+    LineChartSizes {
+        /// The thickness of the lines.
+        line: 1.6,
+        /// The dot of a value on its own, from its middle to its edge.
+        dot: 2.0,
+        /// The dot on a line at the moment under the pointer, from its middle to its edge.
+        point: 3.5,
+        /// The length of the line beside each name.
+        swatch: 9.0,
+        /// The space beside the values at the side, below the names, and around the swatch of a name.
+        beside: 8.0,
+        /// The space between two names.
+        between: 16.0,
+        /// The least height between two values at the side.
+        marks_apart: 34.0,
+        /// The dashes of a threshold, 1 at least.
+        dash: 5.0,
+        /// The space between two dashes, 1 at least.
+        dash_gap: 4.0,
+    }
+}
 
 impl<'a> LineChart<'a> {
     /// A chart of these lines.
@@ -238,12 +264,15 @@ impl<'a> LineChart<'a> {
             whole: None,
             range: None,
             selected: None,
+            menu: None,
             between: None,
             values: None,
             side: None,
             height: None,
             empty: String::new(),
             name: String::new(),
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -270,6 +299,11 @@ impl<'a> LineChart<'a> {
     /// Lets the user choose a moment, and marks the chosen one. The range stays as it is, also when your app chooses one outside it.
     pub fn select(mut self, selected: &'a mut Option<i128>) -> Self {
         self.selected = Some(selected);
+        self
+    }
+    /// A menu that opens on a click with the secondary button. `items` is given the moment that was clicked, which is chosen too.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &i128) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// Shows the values from `low` to `high`, such as 0 to 100 for percent. By default, the scale fits those in view.
@@ -310,9 +344,10 @@ impl<'a> LineChart<'a> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> LineChartResponse {
         let mut out = LineChartResponse { moved: false, selected: false, hovered: None };
+        let (s, c) = (LineChartSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let (p, small) = (&t.palette, small_font(t));
         let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(1.0);
-        let above = row_height(ui, &small) + t.scaled(BESIDE);
+        let above = row_height(ui, &small) + t.scaled(s.beside);
         let below = Ruler::height(ui, t);
         let width = free_width(ui, t.scaled(NARROWEST));
         let (_, outer) = ui.allocate_space(vec2(width, above + height + below));
@@ -321,28 +356,27 @@ impl<'a> LineChart<'a> {
         let whole = self.all();
         let mut shown = Shown::new(ui, id, self.range.take());
         let range = self.fitted(shown.range.unwrap_or(whole));
-        let marks = marks(range, height / t.scaled(APART));
+        let marks = marks(range, height / t.scaled(s.marks_apart));
         let texts: Vec<_> =
             marks.iter().map(|(v, step)| (*v, one_line(ui, &self.write(*v, *step), small.clone(), p.muted, width / 2.0))).collect();
         let widest = texts.iter().map(|(_, text)| text.size().x).fold(0.0, f32::max);
-        let side = self.side.unwrap_or((widest + t.scaled(BESIDE)).ceil()).min(width / 2.0);
+        let side = self.side.unwrap_or((widest + t.scaled(s.beside)).ceil()).min(width / 2.0);
         let plot = Rect::from_min_max(outer.min + vec2(side, above), pos2(outer.right(), outer.top() + above + height));
 
-        let r = ui.interact(plot, id, Sense::click_and_drag());
+        let r = ui.interact(plot, id, c.sense(true));
         let scale = |range: Option<Span>| Scale { span: range.unwrap_or(whole), left: plot.left(), right: plot.right() };
-        let to = zoom::navigate(ui, &r, scale(shown.range), shown.range, whole, false);
+        let to = zoom::navigate(ui, &c, &r, scale(shown.range), shown.range, whole, false);
         out.moved |= shown.set(ui, to);
         let pointer = r.hover_pos().filter(|_| !r.dragged()).filter(|at| plot.contains(*at));
-        if r.clicked() {
-            r.request_focus();
+        let menu_at = asked(&r, &self.menu).map(|at| scale(shown.range).value(at.x));
+        if r.clicked() || menu_at.is_some() {
+            c.focus(&r);
         }
         let clicked = r.clicked_by(PointerButton::Primary).then(|| r.interact_pointer_pos()).flatten();
-        if r.double_clicked() {
+        if c.double_clicked(&r) {
             out.moved |= shown.set(ui, None);
-        } else if let (Some(at), Some(selected)) = (clicked, &mut self.selected) {
-            let at = Some(scale(shown.range).value(at.x));
-            out.selected = **selected != at;
-            **selected = at;
+        } else if let Some(at) = clicked.map(|at| scale(shown.range).value(at.x)).or(menu_at) {
+            out.selected = choose(Some(at), &mut self.selected);
         }
         let scale = scale(shown.range);
         out.hovered = pointer.map(|at| scale.value(at.x));
@@ -351,6 +385,7 @@ impl<'a> LineChart<'a> {
         if out.moved || out.selected {
             ui.ctx().request_repaint();
         }
+        menu(ui, &r, menu_at, |_| true, &mut self.menu);
         if !ui.is_rect_visible(outer) {
             return out;
         }
@@ -366,37 +401,37 @@ impl<'a> LineChart<'a> {
             let at = y(v);
             ui.painter().hline(plot.x_range(), at, Stroke::new(HAIRLINE, p.line));
             let top = (at - half).clamp(outer.top() + above - half, plot.bottom() - half);
-            ui.painter().galley(pos2(plot.left() - t.scaled(BESIDE) - text.size().x, top), text, p.muted);
+            ui.painter().galley(pos2(plot.left() - t.scaled(s.beside) - text.size().x, top), text, p.muted);
         }
         let colors = DataColors::new(t);
         let color = |i: usize| self.lines[i].color.unwrap_or_else(|| colors.series(i));
         {
-            let inside = inside(ui, plot.expand2(vec2(0.0, LINE)));
+            let inside = inside(ui, plot.expand2(vec2(0.0, s.line)));
             for threshold in self.thresholds.iter().filter(|l| l.value.is_finite()) {
-                let color = threshold.status.map_or(p.muted, |s| s.color(t));
+                let color = threshold.color.or(threshold.status.map(|s| s.color(t))).unwrap_or(p.muted);
                 let at = y(threshold.value);
                 let dashes = Shape::dashed_line(
                     &[pos2(plot.left(), at), pos2(plot.right(), at)],
                     Stroke::new(HAIRLINE, color),
-                    t.scaled(DASH),
-                    t.scaled(DASH_GAP),
+                    t.scaled(s.dash).max(LEAST_DASH),
+                    t.scaled(s.dash_gap).max(LEAST_DASH),
                 );
                 inside.painter().extend(dashes);
                 // Above it, or below when it is at the top.
                 let label = if at - 2.0 * half > plot.top() { at - half } else { at + half };
                 let text = one_line(&inside, &threshold.name, small.clone(), p.muted, plot.width() / 2.0);
-                let left = plot.right() - text.size().x - t.scaled(BESIDE) / 2.0;
+                let left = plot.right() - text.size().x - t.scaled(s.beside) / 2.0;
                 inside.painter().galley(pos2(left, label - half), text, p.muted);
             }
             for (i, line) in self.lines.iter().enumerate() {
-                draw_line(&inside, t, line, scale, &y, color(i));
+                draw_line(&inside, t, &s, line, scale, &y, color(i));
             }
         }
 
         // The moment that is chosen, and the one under the pointer with the values there.
         let vertical = |x: f32, stroke| ui.painter().vline(x, plot.y_range(), stroke);
         if let Some(at) = chosen.filter(|at| scale.span.start() <= *at && *at <= scale.span.end()) {
-            vertical(scale.x(at), Stroke::new(LINE, p.accent));
+            vertical(scale.x(at), Stroke::new(s.line, p.accent));
         }
         let told = out.hovered.or(chosen);
         if let Some(at) = out.hovered {
@@ -408,14 +443,14 @@ impl<'a> LineChart<'a> {
                     && scale.span.start() <= at
                     && (range.low..=range.high).contains(&value)
                 {
-                    let radius = t.scaled(POINT);
-                    ui.painter().circle(pos2(scale.x(at), y(value)), radius, color(i), Stroke::new(LINE, p.panel));
+                    let radius = t.scaled(s.point);
+                    ui.painter().circle(pos2(scale.x(at), y(value)), radius, color(i), Stroke::new(s.line, p.panel));
                 }
             }
         }
         // To a hundredth of what is in view.
         let step = 10_f64.powf(((range.high - range.low) / 100.0).log10().floor());
-        self.names(ui, t, outer.with_max_y(outer.top() + above), told, (scale, step), &color);
+        self.names(ui, t, &s, outer.with_max_y(outer.top() + above), told, (scale, step), &color);
         ruler.draw(ui, t, plot.bottom());
         if self.lines.iter().all(|l| l.count == 0) {
             draw::nothing(ui, t, plot, &self.empty);
@@ -425,7 +460,17 @@ impl<'a> LineChart<'a> {
     }
 
     /// The names of the lines with their values, to this step: those at a moment, or the last ones.
-    fn names(&self, ui: &Ui, t: &Theme, row: Rect, at: Option<i128>, (scale, step): (Scale, f64), color: &dyn Fn(usize) -> Color32) {
+    #[expect(clippy::too_many_arguments)]
+    fn names(
+        &self,
+        ui: &Ui,
+        t: &Theme,
+        s: &LineChartSizes,
+        row: Rect,
+        at: Option<i128>,
+        (scale, step): (Scale, f64),
+        color: &dyn Fn(usize) -> Color32,
+    ) {
         let (p, small, middle) = (&t.palette, small_font(t), row.top() + row_height(ui, &small_font(t)) / 2.0);
         let mut right = row.right();
         // The time goes at the end, where it does not push the names around.
@@ -433,24 +478,24 @@ impl<'a> LineChart<'a> {
             let text = one_line(ui, &self.axis.moment(at, scale.exact()), small.clone(), p.muted, row.width() / 2.0);
             right -= text.size().x;
             ui.painter().galley(pos2(right, row.top()), text, p.muted);
-            right -= t.scaled(BETWEEN);
+            right -= t.scaled(s.between);
         }
         let mut left = scale.left;
         for (i, line) in self.lines.iter().enumerate() {
-            let swatch = t.scaled(SWATCH);
-            let room = right - left - swatch - t.scaled(BESIDE);
-            if room <= t.scaled(BETWEEN) {
+            let swatch = t.scaled(s.swatch);
+            let room = right - left - swatch - t.scaled(s.beside);
+            if room <= t.scaled(s.between) {
                 break;
             }
-            ui.painter().line_segment([pos2(left, middle), pos2(left + swatch, middle)], Stroke::new(2.0 * LINE, color(i)));
-            left += swatch + t.scaled(BESIDE) / 2.0;
-            left += text_at(ui, pos2(left, middle), &line.name, small.clone(), p.muted, room) + t.scaled(BESIDE) / 2.0;
+            ui.painter().line_segment([pos2(left, middle), pos2(left + swatch, middle)], Stroke::new(2.0 * s.line, color(i)));
+            left += swatch + t.scaled(s.beside) / 2.0;
+            left += text_at(ui, pos2(left, middle), &line.name, small.clone(), p.muted, room) + t.scaled(s.beside) / 2.0;
             let value = match at {
                 Some(at) => line.last(at).map(|(_, v)| v),
                 None => line.count.checked_sub(1).map(|i| line.value(i)).filter(|v| v.is_finite()),
             };
             let value = value.map_or_else(|| "–".to_owned(), |v| self.write(v, step));
-            left += text_at(ui, pos2(left, middle), &value, small.clone(), p.text, (right - left).max(0.0)) + t.scaled(BETWEEN);
+            left += text_at(ui, pos2(left, middle), &value, small.clone(), p.text, (right - left).max(0.0)) + t.scaled(s.between);
         }
     }
 
@@ -522,14 +567,14 @@ fn marks(range: Range, most: f32) -> Vec<(f64, f64)> {
 }
 
 /// Draws a line: through each value where they are far apart, otherwise from the lowest to the highest in each column of pixels.
-fn draw_line(ui: &Ui, t: &Theme, line: &Line<'_>, scale: Scale, y: &dyn Fn(f64) -> f32, color: Color32) {
+fn draw_line(ui: &Ui, t: &Theme, s: &LineChartSizes, line: &Line<'_>, scale: Scale, y: &dyn Fn(f64) -> f32, color: Color32) {
     let (from, to) = line.seen(scale.span);
     let columns = ((scale.right - scale.left) * ui.pixels_per_point()).max(1.0) as usize;
-    let stroke = Stroke::new(t.scaled(LINE), color);
+    let stroke = Stroke::new(t.scaled(s.line), color);
     let mut part: Vec<viewr::egui::Pos2> = Vec::new();
     let end = |part: &mut Vec<viewr::egui::Pos2>| match part.len() {
         0 => {}
-        1 => _ = ui.painter().circle_filled(part.remove(0), t.scaled(DOT), color),
+        1 => _ = ui.painter().circle_filled(part.remove(0), t.scaled(s.dot), color),
         _ => _ = ui.painter().add(Shape::line(std::mem::take(part), stroke)),
     };
     let apart = |a: i128, b: i128| line.gap.is_some_and(|gap| a.abs_diff(b) > gap);

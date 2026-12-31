@@ -42,6 +42,12 @@
 //! into view, except in a [`LineChart`]. By default items are known by their index. Give them a `key` when they come, go or are sorted, so
 //! that the choice stays on the same item.
 //!
+//! # Changing how a view looks and works
+//!
+//! What a view draws follows the theme. Where that is not enough, each has `sizes` and, where it fits, `color` for an item, `tooltip` for
+//! the text under the pointer, and `menu` for a click with the secondary button. [`Axis::write`] writes dates and times your way, and
+//! `controls` changes what the mouse and the keys do, as told at [`Controls`].
+//!
 //! # Built on viewr
 //!
 //! The theme of your app is that of the views too, as set with [`viewr::install`], or with [`viewr::follow_system`] to be light or dark like
@@ -54,11 +60,12 @@
 mod shared;
 mod views;
 
-pub use shared::{Axis, DataColors, Span};
+pub use shared::{Axis, AxisPart, Controls, DataColors, Span};
 pub use viewr;
 pub use views::{
-    ActivityBar, Events, Extremes, Graph, HexView, Lane, Line, LineChart, LineChartResponse, Link, Matrix, Region, Stream, Threshold,
-    Timeline, TimelineResponse, TreeRow, TreeTable, TreeTableResponse, ViewResponse,
+    ActivityBar, ActivityBarSizes, Events, Extremes, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart, LineChartResponse,
+    LineChartSizes, Link, Matrix, MatrixSizes, Region, Stream, StreamSizes, Threshold, Timeline, TimelineResponse, TimelineSizes, TreeRow,
+    TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
 };
 
 #[cfg(test)]

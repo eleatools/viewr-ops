@@ -1,7 +1,10 @@
 //! Moving and magnifying the range that views show, and the wheel, fingers and keys that do it.
 
-use super::{Scale, Span, draw::keep_arrows};
-use viewr::egui::{Id, Key, Modifiers, PointerButton, Response, Ui};
+use super::{
+    Scale, Span,
+    controls::{Controls, pressed, steps},
+};
+use viewr::egui::{Id, PointerButton, Response, Ui};
 
 /// The shortest range that zooming goes to. The app can choose a shorter one.
 const SHORTEST: u128 = 10;
@@ -39,28 +42,25 @@ fn held(start: i128, len: u128, whole: Span) -> Option<Span> {
 }
 
 /// How much Ctrl and the wheel, or two fingers, magnify over a view: 1 for not at all. The wheel alone is left to scroll the page.
-pub(crate) fn pinch(ui: &Ui, view: &Response) -> f64 {
-    let factor = if view.contains_pointer() { f64::from(ui.input(|i| i.zoom_delta())) } else { 1.0 };
+pub(crate) fn pinch(ui: &Ui, c: &Controls, view: &Response) -> f64 {
+    let factor = if c.zoom && view.contains_pointer() { f64::from(ui.input(|i| i.zoom_delta())) } else { 1.0 };
     if factor.is_finite() && factor > 0.0 { factor } else { 1.0 }
 }
 
 /// The range after the keys pressed in a view that has the keyboard: the arrows move it, plus and minus zoom, and Home shows everything.
 /// A view that uses the up and down arrows keeps those too.
-pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, vertical_arrows: bool) -> Option<Span> {
-    if !view.has_focus() {
+pub(crate) fn keys(ui: &Ui, c: &Controls, view: &Response, range: Option<Span>, whole: Span, vertical_arrows: bool) -> Option<Span> {
+    if !c.focused(ui, view, true, vertical_arrows) {
         return range;
     }
-    keep_arrows(ui, view.id, true, vertical_arrows);
     let mut range = range;
     ui.input_mut(|i| {
-        let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as i32;
-        let steps = count(Key::ArrowRight) - count(Key::ArrowLeft);
-        // + and = share a key on many keyboards, so both count, with or without Shift.
-        let zoom = count(Key::Plus) + count(Key::Equals) - count(Key::Minus);
-        let everything = count(Key::Home) > 0;
-        if let (Some(r), true) = (range, steps != 0) {
-            let by = (r.len() as f64 * PRESS_MOVE * f64::from(steps.abs())).round().max(1.0) as u128;
-            let start = if steps > 0 { r.start().saturating_add_unsigned(by) } else { r.start().saturating_sub_unsigned(by) };
+        let moves = steps(i, &c.right, &c.left);
+        let zoom = if c.zoom { steps(i, &c.zoom_in, &c.zoom_out) } else { 0 };
+        let everything = pressed(i, &c.everything) > 0;
+        if let (Some(r), true) = (range, moves != 0) {
+            let by = (r.len() as f64 * PRESS_MOVE * f64::from(moves.abs())).round().max(1.0) as u128;
+            let start = if moves > 0 { r.start().saturating_add_unsigned(by) } else { r.start().saturating_sub_unsigned(by) };
             range = moved(r, start, whole);
         }
         if zoom != 0 {
@@ -75,7 +75,15 @@ pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, v
 }
 
 /// The range after the user dragged, zoomed or pressed a key in a view. `scale` is the range as it is drawn now.
-pub(crate) fn navigate(ui: &Ui, view: &Response, scale: Scale, range: Option<Span>, whole: Span, vertical_arrows: bool) -> Option<Span> {
+pub(crate) fn navigate(
+    ui: &Ui,
+    c: &Controls,
+    view: &Response,
+    scale: Scale,
+    range: Option<Span>,
+    whole: Span,
+    vertical_arrows: bool,
+) -> Option<Span> {
     let (mut range, id, width) = (range, view.id.with("dragged"), f64::from((scale.right - scale.left).max(1.0)));
     // Where the range starts once what is drawn has moved by so many points.
     let start = |span: Span, points: f32| {
@@ -99,13 +107,13 @@ pub(crate) fn navigate(ui: &Ui, view: &Response, scale: Scale, range: Option<Spa
             range = moved(scale.span, start(scale.span, across), whole);
         }
     }
-    let factor = pinch(ui, view);
+    let factor = pinch(ui, c, view);
     if factor != 1.0
         && let Some(at) = view.hover_pos()
     {
         range = zoomed(range.unwrap_or(whole), scale.value(at.x), factor, whole);
     }
-    keys(ui, view, range, whole, vertical_arrows)
+    keys(ui, c, view, range, whole, vertical_arrows)
 }
 
 /// The range a view shows: that of the app, or one of its own when it was given none.

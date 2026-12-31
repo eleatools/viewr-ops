@@ -1,10 +1,10 @@
-use super::{Demo, Height, Own, clock, clock_code, clock_option};
+use super::{ACCENT, Changes, Demo, Height, Own, STILL, clock, clock_code, clock_option};
 use crate::{
     code::{Chain, function, with},
     samples::metrics::{SECOND, Sample, sample},
 };
 use std::time::Duration;
-use viewr::{Status, Switch, egui::Ui};
+use viewr::{MenuItem, Status, Switch, egui::Ui};
 use viewr_ops::{Extremes, Line, LineChart, Span, Threshold};
 
 /// What there is from the start, in seconds, and how much of it is in view while the chart follows.
@@ -25,8 +25,16 @@ pub struct LineChartDemo {
     chosen: Option<i128>,
     extremes: bool,
     height: Height,
+    menu: bool,
+    changes: Changes,
     own: Own,
 }
+
+const MENU: &str = "|ui, moment| {
+            if MenuItem::new(\"Copy the moment\").show(ui).clicked() {
+                ui.ctx().copy_text(moment.to_string());
+            }
+        }";
 
 impl Default for LineChartDemo {
     fn default() -> Self {
@@ -44,6 +52,8 @@ impl Default for LineChartDemo {
             chosen: None,
             extremes: false,
             height: Height { on: false, points: 220.0 },
+            menu: true,
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -81,7 +91,13 @@ impl Demo for LineChartDemo {
         let mut cpu_code = Chain::new("Line::new(\"CPU\", samples.len(), |i| (samples[i].at, samples[i].cpu))");
         with!(cpu, cpu_code; self.extremes => extremes(&self.cpu => "extremes"););
         let lines = [cpu, Line::new("Memory", samples.len(), |i| (samples[i].at, samples[i].memory))];
-        let thresholds = [Threshold::new(85.0, "busy").status(Status::Warn)];
+        let busy = Threshold::new(85.0, "busy");
+        let (busy, busy_code) = if self.changes.colors {
+            (busy.color(ACCENT), "color(Color32::from_rgb(214, 112, 48))")
+        } else {
+            (busy.status(Status::Warn), "status(Status::Warn)")
+        };
+        let thresholds = [busy];
 
         let mut chart = LineChart::new(&lines);
         let mut code = Chain::new("LineChart::new(&lines)");
@@ -93,6 +109,13 @@ impl Demo for LineChartDemo {
             self.threshold => thresholds(&thresholds => "&thresholds");
             self.selects => select(&mut self.chosen => "chosen");
             self.height.on => height(self.height.points);
+            self.menu => menu(|ui, moment| {
+                if MenuItem::new("Copy the moment").show(ui).clicked() {
+                    ui.ctx().copy_text(moment.to_string());
+                }
+            } => MENU);
+            self.changes.sizes => sizes(|s| (s.line, s.point) = (3.0, 6.0) => "|s| (s.line, s.point) = (3.0, 6.0)");
+            self.changes.controls => controls(|c| (c.drag, c.zoom) = (false, false) => "|c| (c.drag, c.zoom) = (false, false)");
         );
         own!(chart, code, self.own);
         let moved = chart.show(ui).moved;
@@ -105,7 +128,7 @@ impl Demo for LineChartDemo {
         body += "    let memory = Line::new(\"Memory\", samples.len(), |i| (samples[i].at, samples[i].memory));\n";
         body += "    let lines = [cpu, memory];\n";
         if self.threshold {
-            body += "    let thresholds = [Threshold::new(85.0, \"busy\").status(Status::Warn)];\n";
+            body += &format!("    let thresholds = [Threshold::new(85.0, \"busy\").{busy_code}];\n");
         }
         if self.live {
             body += &code.statement(4, "let chart = ", ".show(ui)", ";");
@@ -135,6 +158,8 @@ impl Demo for LineChartDemo {
         Switch::new(&mut self.selects, "Can choose a moment").show(ui);
         Switch::new(&mut self.extremes, "Prepared for very long lines").show(ui);
         clock_option(ui, &mut self.ahead);
+        Switch::new(&mut self.menu, "A menu on right-click").show(ui);
+        self.changes.options(ui, ["Thicker lines", "The threshold in orange", "", STILL]);
         self.height.option(ui, 100.0..=400.0);
         self.own.options(ui);
     }
@@ -151,6 +176,8 @@ impl LineChartDemo {
             extremes: on(4),
             ahead: on(5),
             height: Height { on: on(6), points: 220.0 },
+            menu: on(7),
+            changes: Changes::all(on(7)),
             own: Own::some(on(7)),
             ..Self::default()
         })

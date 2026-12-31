@@ -83,8 +83,11 @@ fn start(text: &str) -> &str {
     text.char_indices().nth(LONGEST_TEXT).map_or(text, |(at, _)| &text[..at])
 }
 
-/// Shows a tooltip of several lines. It is cut to a length, as laying out a very long text takes longer than a frame.
+/// Shows a tooltip of several lines, unless it is empty. It is cut to a length, as laying out a very long text takes longer than a frame.
 pub(crate) fn tell(ui: &Ui, here: &Response, text: &str) {
+    if text.is_empty() {
+        return;
+    }
     let cut = start(text);
     let mut lines = cut.lines();
     let shown: Vec<_> = lines.by_ref().take(MOST_LINES).map(|line| visible_text(&line.replace('\t', "    ")).into_owned()).collect();

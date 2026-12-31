@@ -2,18 +2,19 @@
 
 use super::Overrides;
 use crate::shared::{
-    DataColors, Span,
-    draw::{
-        self, HAIRLINE, dense, free_height, free_width, inside, keep_arrows, mono_font, one_line, row_height, small_font, tell, usable,
-    },
+    Controls, DataColors, Span,
+    controls::pressed,
+    draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, usable},
     grouped,
+    menu::{Items, asked, menu},
     scroll::{self, Extent},
+    sizes::{Change, sizes},
 };
 use std::{fmt::Write, sync::Arc};
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2,
+        Color32, CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Ui, WidgetInfo, pos2,
         text::{LayoutJob, TextFormat},
         vec2,
     },
@@ -22,13 +23,8 @@ use viewr::{
 /// How many bytes a row can have when that goes by the width, and the most it has at all.
 const WIDTHS: [u64; 3] = [32, 16, 8];
 const WIDEST: u64 = 64;
-/// Bytes are in groups of so many, with one more character between them.
+/// Bytes are in groups of so many.
 const GROUP: u64 = 8;
-const GROUP_GAP: f32 = 1.0;
-/// The space between the columns, in characters, and above and below a row in points, comfortable and compact.
-const BETWEEN: f32 = 2.0;
-const ABOVE: [f32; 2] = [4.0, 1.0];
-const SIDE: f32 = 4.0;
 /// The fewest digits of an address, and the digits of a byte with the space after it.
 const DIGITS: usize = 8;
 const BYTE: f32 = 3.0;
@@ -39,7 +35,6 @@ const ROWS: f32 = 16.0;
 /// How strongly the bytes of a region are tinted, and what is chosen.
 const TINT: f32 = 0.20;
 const CHOSEN: f32 = 0.45;
-const UNDERLINE: f32 = 2.0;
 /// The most bytes that there can be: further down, the places of rows would no longer be exact.
 const LONGEST: u64 = 1 << 56;
 /// The most bytes that are copied at once.
@@ -94,15 +89,37 @@ pub struct HexView<'a> {
     byte: Box<dyn Fn(u64) -> Option<u8> + 'a>,
     start: u64,
     regions: &'a [Region],
+    byte_color: Option<Box<dyn Fn(u64) -> Option<Color32> + 'a>>,
+    tooltip: Option<Box<dyn Fn(u64) -> String + 'a>>,
     selected: Option<&'a mut Option<Span>>,
+    menu: Option<Items<'a, Span>>,
     per_row: Option<u64>,
     height: Option<f32>,
     empty: String,
     name: String,
+    controls: Controls,
+    sizes: Change<'a, HexViewSizes>,
     over: Overrides,
 }
 
-view!(id ['a] HexView<'a>);
+view!(id ['a] HexView<'a>, HexViewSizes);
+controls!(['a] HexView<'a>);
+
+sizes! {
+    /// The sizes of what a [`HexView`] draws.
+    HexViewSizes {
+        /// The space between two rows.
+        row_gap: 4.0 / 1.0,
+        /// The space at both sides.
+        side: 4.0,
+        /// The space between the addresses, the bytes, the text and the names, in characters.
+        between: 2.0,
+        /// The space that is added after every eight bytes, in characters.
+        group_gap: 1.0,
+        /// The height of the line under the bytes of a region.
+        underline: 2.0,
+    }
+}
 
 /// Where the user started to choose, and where that has got to: places from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,12 +140,13 @@ struct Layout {
     /// Where the names start, when they have room.
     names: Option<f32>,
     top: f64,
+    s: HexViewSizes,
 }
 
 impl Layout {
     /// The space before a byte of a row in the first column, without that of a column.
     fn gaps(&self, column: u64) -> f32 {
-        (column / GROUP) as f32 * GROUP_GAP
+        (column / GROUP) as f32 * self.s.group_gap
     }
     fn hex(&self, column: u64) -> f32 {
         self.hex + (column as f32 * BYTE + self.gaps(column)) * self.one
@@ -141,12 +159,16 @@ impl Layout {
     fn at(&self, at: Pos2, len: u64) -> u64 {
         let row = (self.top + f64::from((at.y - self.body.top()) / self.row)).max(0.0) as u64;
         let near = |x: &dyn Fn(u64) -> f32| (0..self.per_row).rev().find(|c| x(*c) <= at.x).unwrap_or(0);
-        let column = if at.x < self.text - BETWEEN / 2.0 * self.one {
+        let column = if at.x < self.text - self.s.between / 2.0 * self.one {
             near(&|column| self.hex(column) - self.one / 2.0)
         } else {
             near(&|column| self.text + column as f32 * self.one)
         };
         row.saturating_mul(self.per_row).saturating_add(column).min(len.saturating_sub(1))
+    }
+    /// Whether a place is on one of so many rows, and not below them.
+    fn on_rows(&self, at: Pos2, rows: u64) -> bool {
+        self.top + f64::from((at.y - self.body.top()) / self.row) < rows as f64
     }
     /// Whether a place is on the bytes, and not on the addresses or the names.
     fn on_bytes(&self, at: Pos2) -> bool {
@@ -162,11 +184,16 @@ impl<'a> HexView<'a> {
             byte: Box::new(move |i| byte(i).into()),
             start: 0,
             regions: &[],
+            byte_color: None,
+            tooltip: None,
             selected: None,
+            menu: None,
             per_row: None,
             height: None,
             empty: String::new(),
             name: String::new(),
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -178,6 +205,23 @@ impl<'a> HexView<'a> {
     /// Named parts, which are coloured. Where they overlap, the later one is on top, so give a part after what it is in.
     pub fn regions(mut self, regions: &'a [Region]) -> Self {
         self.regions = regions;
+        self
+    }
+    /// The colour of a byte, in both columns, by its index. `None` is that of other text, or a fainter one for a zero or, among the text,
+    /// for what is none.
+    pub fn byte_color(mut self, color: impl Fn(u64) -> Option<Color32> + 'a) -> Self {
+        self.byte_color = Some(Box::new(color));
+        self
+    }
+    /// The whole tooltip of a byte, by its index, in place of its region, address and value. An empty one is not shown.
+    pub fn tooltip<S: Into<String>>(mut self, tooltip: impl Fn(u64) -> S + 'a) -> Self {
+        self.tooltip = Some(Box::new(move |i| tooltip(i).into()));
+        self
+    }
+    /// A menu that opens on a click with the secondary button. `items` is given the addresses of the chosen bytes when it is on them.
+    /// Elsewhere, it is given that of the byte that was clicked, or those of a region whose name was, which chooses them too.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &Span) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// Lets the user choose bytes. Your app keeps their addresses. A choice of your app is brought into view.
@@ -230,19 +274,20 @@ impl<'a> HexView<'a> {
     }
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> Response {
+        let (s, c) = (HexViewSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let (p, mono) = (&t.palette, mono_font(t));
-        let row = (row_height(ui, &mono) + dense(t, ABOVE)).ceil();
+        let row = (row_height(ui, &mono) + t.scaled(s.row_gap)).ceil();
         /// Enough characters for the width of one to be exact.
         const MANY: usize = 64;
         let one = ui.painter().layout_no_wrap("0".repeat(MANY), mono.clone(), p.text).size().x / MANY as f32;
         let width = free_width(ui, one);
-        let side = t.scaled(SIDE);
+        let side = t.scaled(s.side);
 
         let last = u128::from(self.start) + u128::from(self.len.saturating_sub(1));
         let digits = format!("{last:x}").len().max(DIGITS);
         let needed = |per_row: u64| {
             let groups = per_row.saturating_sub(1) / GROUP;
-            (digits as f32 + 2.0 * BETWEEN + per_row as f32 * (BYTE + 1.0) + groups as f32 * GROUP_GAP) * one
+            (digits as f32 + 2.0 * s.between + per_row as f32 * (BYTE + 1.0) + groups as f32 * s.group_gap) * one
                 + 2.0 * side
                 + scroll::room(ui)
         };
@@ -256,15 +301,15 @@ impl<'a> HexView<'a> {
         let extent = Extent { all: rows as f64, seen: f64::from(height / row), unit: row };
         let bar = if extent.furthest() > 0.0 { scroll::room(ui) } else { 0.0 };
         let body = outer.with_max_x(outer.right() - bar);
-        let mut r = ui.interact(body, id, Sense::click_and_drag());
+        let mut r = ui.interact(body, id, c.sense(true));
 
-        let hex = body.left() + side + (digits as f32 + BETWEEN) * one;
-        let text = hex + (per_row as f32 * BYTE + (per_row.saturating_sub(1) / GROUP) as f32 * GROUP_GAP + BETWEEN - 1.0) * one;
-        let names = text + (per_row as f32 + BETWEEN) * one;
+        let hex = body.left() + side + (digits as f32 + s.between) * one;
+        let text = hex + (per_row as f32 * BYTE + (per_row.saturating_sub(1) / GROUP) as f32 * s.group_gap + s.between - 1.0) * one;
+        let names = text + (per_row as f32 + s.between) * one;
         let names = (!self.regions.is_empty() && body.right() - names > NAMES * one).then_some(names);
         let top_id = id.with("top");
         let top: f64 = ui.data(|d| d.get_temp(top_id)).unwrap_or_default();
-        let mut l = Layout { per_row, one, row, body, hex, text, names, top };
+        let mut l = Layout { per_row, one, row, body, hex, text, names, top, s };
         scroll::scroll(ui, id, scroll::DOWN, (body, outer.with_min_x(body.right())), extent, &mut l.top);
 
         // What is chosen, and from where to where when the user did that.
@@ -281,11 +326,16 @@ impl<'a> HexView<'a> {
             scroll::reveal(&mut l.top, extent, (to / per_row) as f64, (to / per_row) as f64 + 1.0);
             scroll::reveal(&mut l.top, extent, (from / per_row) as f64, (from / per_row) as f64 + 1.0);
         }
+        let menu_at = asked(&r, &self.menu).filter(|_| self.len > 0).and_then(|at| self.asked(at, &l, rows, held));
         let mut now = before;
         if self.selected.is_some() && self.len > 0 {
-            if let Some(to) = self.choose(ui, &r, &mut l, extent, held) {
+            if let Some(to) = self.choose(ui, &c, &r, &mut l, extent, held) {
                 held = to;
                 now = held.map(|h| self.addresses(h.from, h.to));
+            }
+            if let Some(at) = menu_at {
+                held = Some(at);
+                now = Some(self.addresses(at.from, at.to));
             }
             if let Some(selected) = &mut self.selected
                 && **selected != now
@@ -295,8 +345,8 @@ impl<'a> HexView<'a> {
                 ui.ctx().request_repaint();
             }
         }
-        if r.clicked() || r.drag_started() {
-            r.request_focus();
+        if r.clicked() || r.drag_started() || menu_at.is_some() {
+            c.focus(&r);
         }
         ui.data_mut(|d| {
             d.insert_temp(held_id, held.unwrap_or(Held { from: 0, to: 0 }));
@@ -317,29 +367,50 @@ impl<'a> HexView<'a> {
             draw::nothing(ui, t, outer, &self.empty);
         }
         draw::focus(ui, t, &r, body);
-        let below = |at: Pos2| l.top + f64::from((at.y - body.top()) / row) < rows as f64;
-        if let Some(at) = r.hover_pos().filter(|at| !r.dragged() && self.len > 0 && l.on_bytes(*at) && below(*at)) {
+        if let Some(at) = r.hover_pos().filter(|at| !r.dragged() && self.len > 0 && l.on_bytes(*at) && l.on_rows(*at, rows)) {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
             let place = l.at(at, self.len);
             let mut here = r.clone();
             here.interact_rect = Rect::from_min_size(pos2(at.x, l.y(place / per_row)), vec2(1.0, row));
-            tell(ui, &here, &self.say(place, place));
+            tell(ui, &here, &self.tooltip.as_ref().map_or_else(|| self.say(place, place), |tooltip| tooltip(place)));
         }
+        let mut items = self.menu.take();
+        menu(ui, &r, menu_at.map(|h| self.addresses(h.from, h.to)), |span| self.places(*span).is_some(), &mut items);
         r
     }
 
+    /// What the menu is for that the user asked for at a place: a region by its name, what is chosen, or a byte.
+    fn asked(&self, at: Pos2, l: &Layout, rows: u64, held: Option<Held>) -> Option<Held> {
+        if !l.on_rows(at, rows) {
+            return None;
+        }
+        let place = l.at(at, self.len);
+        if l.names.is_some_and(|x| at.x >= x) {
+            return self.first_named(place / l.per_row, l.per_row);
+        }
+        let chosen = held.filter(|h| (h.from.min(h.to)..=h.from.max(h.to)).contains(&place));
+        l.on_bytes(at).then(|| chosen.unwrap_or(Held { from: place, to: place }))
+    }
+
+    /// The first region that starts in a row, whole.
+    fn first_named(&self, row: u64, per_row: u64) -> Option<Held> {
+        self.named(row, per_row).find_map(|region| self.whole(region))
+    }
+    fn whole(&self, region: usize) -> Option<Held> {
+        self.places(self.regions[region].span).map(|(from, to)| Held { from, to })
+    }
+
     /// What the user chose with the pointer or the keys, or nothing when they did neither.
-    fn choose(&self, ui: &Ui, r: &Response, l: &mut Layout, extent: Extent, held: Option<Held>) -> Option<Option<Held>> {
+    fn choose(&self, ui: &Ui, c: &Controls, r: &Response, l: &mut Layout, extent: Extent, held: Option<Held>) -> Option<Option<Held>> {
         let (last, per_row) = (self.len - 1, l.per_row);
         let mut out = None;
         let show = |l: &mut Layout, place: u64| {
             let row = (place / per_row) as f64;
             scroll::reveal(&mut l.top, extent, row, row + 1.0);
         };
-        let pressed = ui.input(|i| i.pointer.press_origin());
-        let whole = |region: usize| self.places(self.regions[region].span).map(|(from, to)| Held { from, to });
+        let origin = ui.input(|i| i.pointer.press_origin());
         if r.drag_started_by(PointerButton::Primary)
-            && let Some(from) = pressed.filter(|at| l.on_bytes(*at))
+            && let Some(from) = origin.filter(|at| l.on_bytes(*at))
         {
             let from = l.at(from, self.len);
             ui.data_mut(|d| d.insert_temp(r.id.with("drag"), from));
@@ -360,13 +431,11 @@ impl<'a> HexView<'a> {
         if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked_by(PointerButton::Primary)) {
             let to = l.at(at, self.len);
             if l.names.is_some_and(|x| at.x >= x) {
-                let row = to / per_row;
-                let named = self.named(row, per_row).filter_map(whole).next();
-                out = named.map(Some);
+                out = self.first_named(to / per_row, per_row).map(Some);
             } else if !l.on_bytes(at) {
                 out = Some(None);
-            } else if r.double_clicked()
-                && let Some(region) = self.region(to).and_then(whole)
+            } else if c.double_clicked(r)
+                && let Some(region) = self.region(to).and_then(|region| self.whole(region))
             {
                 out = Some(Some(region));
             } else {
@@ -374,26 +443,25 @@ impl<'a> HexView<'a> {
                 out = Some(Some(Held { from, to }));
             }
         }
-        if !r.has_focus() {
+        if !c.focused(ui, r, true, true) {
             return out;
         }
 
-        keep_arrows(ui, r.id, true, true);
         let page = (extent.seen as u64).saturating_sub(1).max(1) * per_row;
         let (moves, extends, all, copy) = ui.input_mut(|i| {
             let mut moves = Vec::new();
-            for (key, forward, by) in [
-                (Key::ArrowRight, true, 1),
-                (Key::ArrowLeft, false, 1),
-                (Key::ArrowDown, true, per_row),
-                (Key::ArrowUp, false, per_row),
-                (Key::PageDown, true, page),
-                (Key::PageUp, false, page),
-                (Key::End, true, u64::MAX),
-                (Key::Home, false, u64::MAX),
+            for (keys, forward, by) in [
+                (&c.right, true, 1),
+                (&c.left, false, 1),
+                (&c.down, true, per_row),
+                (&c.up, false, per_row),
+                (&c.page_down, true, page),
+                (&c.page_up, false, page),
+                (&c.last, true, u64::MAX),
+                (&c.first, false, u64::MAX),
             ] {
                 // Shift is allowed as well, and says what the key does.
-                (0..i.count_and_consume_key(Modifiers::NONE, key)).for_each(|_| moves.push((forward, by)));
+                (0..pressed(i, keys)).for_each(|_| moves.push((forward, by)));
             }
             let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
             (moves, i.modifiers.shift, i.consume_key(Modifiers::COMMAND, Key::A), copy)
@@ -471,7 +539,7 @@ impl<'a> HexView<'a> {
                         painter.rect_filled(rect, 0.0, fill);
                     }
                     if let Some(under) = under {
-                        painter.rect_filled(rect.with_min_y(rect.bottom() - UNDERLINE), 0.0, under);
+                        painter.rect_filled(rect.with_min_y(rect.bottom() - l.s.underline), 0.0, under);
                     }
                 }
                 at = to + 1;
@@ -483,14 +551,16 @@ impl<'a> HexView<'a> {
                 painter.galley(pos2(x, middle - galley.size().y / 2.0), galley, p.text);
             };
             let address = format!("{:0digits$x}", u128::from(self.start) + u128::from(from));
-            draw(l.body.left() + t.scaled(SIDE), LayoutJob::single_section(address, format(p.muted)));
+            draw(l.body.left() + t.scaled(l.s.side), LayoutJob::single_section(address, format(p.muted)));
             let (mut bytes, mut text) = (LayoutJob::default(), LayoutJob::default());
             for column in 0..count {
                 let byte = (self.byte)(from + column);
                 // Zeros and bytes that are no text are fainter.
-                let quiet = |quiet: bool| format(if quiet { p.muted } else { p.text });
-                bytes.append(&hex(byte), 0.0, quiet(byte.is_none_or(|b| b == 0)));
-                bytes.append(if (column + 1) % GROUP == 0 { "  " } else { " " }, 0.0, format(p.text));
+                let own = self.byte_color.as_ref().and_then(|color| color(from + column));
+                let quiet = |quiet: bool| format(own.unwrap_or(if quiet { p.muted } else { p.text }));
+                let gap = if column > 0 && column % GROUP == 0 { l.s.group_gap * l.one } else { 0.0 };
+                bytes.append(&hex(byte), gap, quiet(byte.is_none_or(|b| b == 0)));
+                bytes.append(" ", 0.0, format(p.text));
                 match byte.filter(|b| (b' '..=b'~').contains(b)) {
                     Some(shown) => text.append(char::from(shown).encode_utf8(&mut [0; 4]), 0.0, quiet(false)),
                     None => text.append(".", 0.0, quiet(true)),

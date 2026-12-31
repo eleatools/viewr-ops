@@ -1,4 +1,4 @@
-use super::{Demo, Height, Own, clock, clock_code, clock_option};
+use super::{Changes, Demo, Height, Own, STILL, TOOLTIPS, clock, clock_code, clock_option};
 use crate::{
     code::{Chain, function, with},
     samples::events::{Event, LANES, MINUTE, Row, START, events, rows},
@@ -24,6 +24,7 @@ pub struct TimelineDemo {
     ranges: bool,
     shown: Option<Span>,
     height: Height,
+    changes: Changes,
     own: Own,
 }
 
@@ -42,6 +43,7 @@ impl Default for TimelineDemo {
             ranges: false,
             shown: None,
             height: Height { on: false, points: 160.0 },
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -67,7 +69,8 @@ impl Demo for TimelineDemo {
             .zip(LANES)
             .map(|(row, name)| {
                 let lane = Lane::new(name, &row.events).key(|i| row.numbers[i]).label(|i| events[row.numbers[i]].text);
-                if self.gaps { lane.gaps(&gaps) } else { lane }
+                let lane = if self.gaps { lane.gaps(&gaps) } else { lane };
+                if self.changes.tooltips { lane.tooltip(|i| format!("What happened: {}", events[row.numbers[i]].text)) } else { lane }
             })
             .collect();
         let mut timeline = Timeline::new(&lanes);
@@ -83,6 +86,8 @@ impl Demo for TimelineDemo {
             } => MENU);
             self.links => links(&links => "&links");
             self.height.on => height(self.height.points);
+            self.changes.sizes => sizes(|s| (s.row, s.bar) = (34.0, 24.0) => "|s| (s.row, s.bar) = (34.0, 24.0)");
+            self.changes.controls => controls(|c| (c.drag, c.zoom) = (false, false) => "|c| (c.drag, c.zoom) = (false, false)");
         );
         own!(timeline, code, self.own);
         if let Some(event) = timeline.show(ui).opened {
@@ -92,6 +97,9 @@ impl Demo for TimelineDemo {
         let mut body = if self.gaps { GAPS.to_string() } else { String::new() };
         body += LANES_CODE;
         body += if self.gaps { "                .gaps(&gaps)\n" } else { "" };
+        if self.changes.tooltips {
+            body += "                .tooltip(|i| format!(\"What happened: {}\", events[row.numbers[i]].text))\n";
+        }
         body += "        })\n        .collect();\n";
         body += if self.links { LINKS } else { "" };
         if self.selects {
@@ -118,6 +126,7 @@ impl Demo for TimelineDemo {
         Switch::new(&mut self.ranges, "The app keeps the range").show(ui);
         clock_option(ui, &mut self.ahead);
         Switch::new(&mut self.menu, "A menu on right-click").show(ui);
+        self.changes.options(ui, ["Higher bars", "", TOOLTIPS, STILL]);
         self.height.option(ui, 100.0..=400.0);
         self.own.options(ui);
     }
@@ -142,6 +151,7 @@ impl TimelineDemo {
             ranges: on(3),
             ahead: on(4),
             height: Height { on: on(5), points: 160.0 },
+            changes: Changes::all(on(6)),
             own: Own::some(on(6)),
             menu: on(7),
             ..Self::default()

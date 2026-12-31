@@ -1,9 +1,9 @@
 //! The views. Each finds its theme by itself, is drawn with `show`, and knows of no other.
 
-/// Gives a view the methods that change its theme and, in the first form, its id.
+/// Gives a view the methods that change its theme and its sizes and, in the first form, its id.
 macro_rules! view {
-    (id [$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
-        view!([$($generics)*] $name $(<$($args),*>)?);
+    (id [$($generics:tt)*] $name:ident $(<$($args:tt),*>)?, $sizes:ident) => {
+        view!([$($generics)*] $name $(<$($args),*>)?, $sizes);
         impl<$($generics)*> $name $(<$($args),*>)? {
             /// Keeps the scroll position and zoom under this name. By default they go by the view's place among other components, and are
             /// lost when something before it comes or goes.
@@ -13,7 +13,7 @@ macro_rules! view {
             }
         }
     };
-    ([$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
+    ([$($generics:tt)*] $name:ident $(<$($args:tt),*>)?, $sizes:ident) => {
         impl<$($generics)*> $name $(<$($args),*>)? {
             /// Draws this one in another style.
             pub fn style(mut self, style: viewr::Style) -> Self {
@@ -30,6 +30,24 @@ macro_rules! view {
                 self.over.accent = Some(accent);
                 self
             }
+            /// Changes the sizes of what this one draws, from those that go with the density of the theme.
+            pub fn sizes(mut self, change: impl FnOnce(&mut $sizes) + 'a) -> Self {
+                self.sizes = Some(Box::new(change));
+                self
+            }
+        }
+    };
+}
+
+/// Gives a view the method that changes what the mouse and the keys do in it.
+macro_rules! controls {
+    ([$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
+        impl<$($generics)*> $name $(<$($args),*>)? {
+            /// Changes what the mouse and the keys do in this one.
+            pub fn controls(mut self, change: impl FnOnce(&mut Controls)) -> Self {
+                change(&mut self.controls);
+                self
+            }
         }
     };
 }
@@ -43,16 +61,16 @@ mod stream;
 mod timeline;
 mod tree_table;
 
-pub use activity_bar::ActivityBar;
-pub use graph::Graph;
+pub use activity_bar::{ActivityBar, ActivityBarSizes};
+pub use graph::{Graph, GraphSizes};
 #[cfg(test)]
 pub(crate) use graph::{LINKED, placed};
-pub use hex_view::{HexView, Region};
-pub use line_chart::{Extremes, Line, LineChart, LineChartResponse, Threshold};
-pub use matrix::Matrix;
-pub use stream::Stream;
-pub use timeline::{Events, Lane, Link, Timeline, TimelineResponse};
-pub use tree_table::{TreeRow, TreeTable, TreeTableResponse};
+pub use hex_view::{HexView, HexViewSizes, Region};
+pub use line_chart::{Extremes, Line, LineChart, LineChartResponse, LineChartSizes, Threshold};
+pub use matrix::{Matrix, MatrixSizes};
+pub use stream::{Stream, StreamSizes};
+pub use timeline::{Events, Lane, Link, Timeline, TimelineResponse, TimelineSizes};
+pub use tree_table::{TreeRow, TreeTable, TreeTableResponse, TreeTableSizes};
 
 use std::sync::Arc;
 use viewr::{

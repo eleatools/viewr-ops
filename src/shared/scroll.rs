@@ -1,6 +1,7 @@
 //! Scrolling, counted in rows. egui counts it in points, which are no longer exact some million rows down.
 
-use viewr::egui::{Id, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, lerp, remap_clamp};
+use super::controls::{Controls, pressed};
+use viewr::egui::{Id, Rect, Role, Sense, Ui, WidgetInfo, lerp, remap_clamp};
 
 /// The room of a bar beside what it scrolls.
 pub(crate) fn room(ui: &Ui) -> f32 {
@@ -106,26 +107,26 @@ pub(crate) fn reveal(at: &mut f64, extent: Extent, from: f64, to: f64) {
     *at = at.clamp(0.0, extent.furthest());
 }
 
-/// The row that the arrows, Page Up, Page Down, Home and End go to from a row, or none when none was pressed.
-pub(crate) fn walk(ui: &Ui, now: Option<usize>, count: usize, page: usize) -> Option<usize> {
+/// The row that the keys go to from a row, or none when none was pressed.
+pub(crate) fn walk(ui: &Ui, c: &Controls, now: Option<usize>, count: usize, page: usize) -> Option<usize> {
     let last = count.checked_sub(1)?;
     ui.input_mut(|i| {
         let mut to = now;
         let mut moved = false;
-        for (key, forward, by) in [
-            (Key::ArrowDown, true, 1),
-            (Key::ArrowUp, false, 1),
-            (Key::PageDown, true, page.max(1)),
-            (Key::PageUp, false, page.max(1)),
-            (Key::End, true, count),
-            (Key::Home, false, count),
+        for (keys, forward, by) in [
+            (&c.down, true, 1),
+            (&c.up, false, 1),
+            (&c.page_down, true, page.max(1)),
+            (&c.page_up, false, page.max(1)),
+            (&c.last, true, count),
+            (&c.first, false, count),
         ] {
-            for _ in 0..i.count_and_consume_key(Modifiers::NONE, key) {
+            for _ in 0..pressed(i, keys) {
                 to = Some(match to {
                     Some(at) if forward => at.saturating_add(by).min(last),
                     Some(at) => at.saturating_sub(by),
                     // The first press goes to an end.
-                    None if key == Key::End => last,
+                    None if forward && by == count => last,
                     None => 0,
                 });
                 moved = true;

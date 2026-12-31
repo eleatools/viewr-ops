@@ -3,32 +3,25 @@
 use super::{Overrides, ViewResponse};
 use crate::shared::{
     DataColors, choose,
-    draw::{self, HAIRLINE, dense, free_height, free_width, inside, keep_arrows, one_line, row_height, small_font, tell, text_at, usable},
+    controls::{Controls, pressed, steps},
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, small_font, tell, text_at, usable},
+    menu::{Items, asked, menu},
     number, readable_on,
     scroll::{self, Extent},
+    sizes::{Change, sizes},
 };
 use std::sync::Arc;
 use viewr::{
     Theme,
-    egui::{Id, Key, Mesh, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, epaint::TextShape, pos2, vec2},
+    egui::{Color32, Id, Mesh, Rect, Role, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, epaint::TextShape, pos2, vec2},
 };
 
-/// The size of a cell: as wide as there is room for, between these, and this high, comfortable and compact.
-const NARROWEST: f32 = 16.0;
-const WIDEST: f32 = 72.0;
-const HIGH: [f32; 2] = [24.0, 19.0];
-/// The space between cells, and beside the names.
-const GAP: f32 = 2.0;
-const BESIDE: f32 = 8.0;
-/// The most of the width that row names take, and the most height of turned column names.
-const NAMES: f32 = 0.3;
-const TURNED: f32 = 96.0;
-/// The size of the scale of colours below, and in how many steps it is drawn.
-const SCALE: viewr::egui::Vec2 = vec2(120.0, 8.0);
+/// No cell is narrower than this, or there would be more of them on a screen than can be drawn in time.
+const LEAST: f32 = 4.0;
+/// In how many steps the scale of colours is drawn.
 const STEPS: usize = 24;
 /// The most height without anything that says otherwise, in rows.
 const ROWS: f32 = 16.0;
-const CHOSEN: f32 = 2.0;
 
 type Name<'a> = Box<dyn Fn(usize) -> String + 'a>;
 
@@ -63,13 +56,45 @@ pub struct Matrix<'a> {
     between: Option<(f64, f64)>,
     values: Option<Box<dyn Fn(f64) -> String + 'a>>,
     selected: Option<&'a mut Option<(usize, usize)>>,
+    color: Option<Box<dyn Fn(f64) -> Option<Color32> + 'a>>,
+    tooltip: Option<Box<dyn Fn(usize, usize) -> String + 'a>>,
+    menu: Option<Items<'a, (usize, usize)>>,
     height: Option<f32>,
     empty: String,
     name: String,
+    controls: Controls,
+    sizes: Change<'a, MatrixSizes>,
     over: Overrides,
 }
 
-view!(id ['a] Matrix<'a>);
+view!(id ['a] Matrix<'a>, MatrixSizes);
+controls!(['a] Matrix<'a>);
+
+sizes! {
+    /// The sizes of what a [`Matrix`] draws.
+    MatrixSizes {
+        /// The narrowest that a cell gets, 4 at least. The cells share the width there is.
+        narrowest: 16.0,
+        /// The widest that a cell gets.
+        widest: 72.0,
+        /// The height of a cell, which is at least that of its text.
+        cell_height: 24.0 / 19.0,
+        /// The space between cells.
+        gap: 2.0,
+        /// The space beside the names.
+        beside: 8.0,
+        /// The most that the names of the rows take, as a part of the width.
+        names: 0.3,
+        /// The most height that the names of the columns take when they are turned.
+        turned: 96.0,
+        /// The width of the scale of colours below.
+        scale_width: 120.0,
+        /// The height of the scale of colours below.
+        scale_height: 8.0,
+        /// The width of the line around the chosen cell.
+        chosen: 2.0,
+    }
+}
 
 /// Where the cells are.
 struct Layout {
@@ -103,9 +128,14 @@ impl<'a> Matrix<'a> {
             between: None,
             values: None,
             selected: None,
+            color: None,
+            tooltip: None,
+            menu: None,
             height: None,
             empty: String::new(),
             name: String::new(),
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -133,6 +163,22 @@ impl<'a> Matrix<'a> {
     /// Lets the user choose a cell. Your app keeps the indices of its row and column.
     pub fn select(mut self, selected: &'a mut Option<(usize, usize)>) -> Self {
         self.selected = Some(selected);
+        self
+    }
+    /// The colour of an amount. `None` is the one it has without this, which goes from the background to the accent of the theme.
+    pub fn color(mut self, color: impl Fn(f64) -> Option<Color32> + 'a) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+    /// The whole tooltip of a cell, by the indices of its row and column, in place of its names and amount. An empty one is not shown.
+    pub fn tooltip<S: Into<String>>(mut self, tooltip: impl Fn(usize, usize) -> S + 'a) -> Self {
+        self.tooltip = Some(Box::new(move |row, column| tooltip(row, column).into()));
+        self
+    }
+    /// A menu that opens when a cell is clicked with the secondary button, which chooses it too. `items` is given the indices of its row
+    /// and column.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &(usize, usize)) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// The most height, names included. By default, it fits what is there, or sixteen rows inside a scroll area.
@@ -173,6 +219,10 @@ impl<'a> Matrix<'a> {
         ((amount / 2.0 - low / 2.0) / (high / 2.0 - low / 2.0)).clamp(0.0, 1.0) as f32
     }
 
+    fn heat(&self, colors: &DataColors, amount: f64, ends: (f64, f64)) -> Color32 {
+        self.color.as_ref().and_then(|color| color(amount)).unwrap_or_else(|| colors.heat(Self::part(amount, ends)))
+    }
+
     fn write(&self, amount: f64, ends: (f64, f64)) -> String {
         /// Amounts that are not whole are written to a hundredth of the difference between the least and the most.
         const EXACT: f64 = 100.0;
@@ -187,12 +237,14 @@ impl<'a> Matrix<'a> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<(usize, usize)> {
         let mut out = ViewResponse { selected: false, opened: None };
+        let (s, c) = (MatrixSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
         let (rows, columns) = self.count;
         let none = rows == 0 || columns == 0;
-        let high = dense(t, HIGH).max(line + GAP).round();
-        let width = free_width(ui, t.scaled(NARROWEST));
-        let beside = t.scaled(BESIDE);
+        let high = t.scaled(s.cell_height).max(line + s.gap).round();
+        let narrowest = t.scaled(s.narrowest.max(LEAST));
+        let width = free_width(ui, narrowest);
+        let beside = t.scaled(s.beside);
 
         // Only the first names and those in view are measured, as there can be a million.
         const MEASURED: usize = 300;
@@ -202,12 +254,12 @@ impl<'a> Matrix<'a> {
             let from = (from as usize).clamp(MEASURED.min(count), count);
             (0..MEASURED.min(count)).chain(from..count.min(from + MEASURED)).map(one).fold(0.0, f32::max)
         };
-        let names = widest(&self.rows, rows, top, width * NAMES);
+        let names = widest(&self.rows, rows, top, width * s.names.min(1.0));
         let names = if names > 0.0 { (names + beside).ceil() } else { 0.0 };
         let free = width - names;
-        let wide = |free: f32| (free / columns.max(1) as f32).clamp(t.scaled(NARROWEST), t.scaled(WIDEST));
-        let long = widest(&self.columns, columns, left, t.scaled(TURNED));
-        let turned = long + 2.0 * GAP > wide(free);
+        let wide = |free: f32| (free / columns.max(1) as f32).clamp(narrowest, t.scaled(s.widest).max(narrowest));
+        let long = widest(&self.columns, columns, left, t.scaled(s.turned));
+        let turned = long + 2.0 * s.gap > wide(free);
         let head = if long == 0.0 { 0.0 } else { (if turned { long } else { line } + beside / 2.0).ceil() };
         let foot = line + beside;
 
@@ -223,7 +275,7 @@ impl<'a> Matrix<'a> {
         let (_, outer) = ui.allocate_space(vec2(width, height + around));
         let cells = vec2((cell.x * columns as f32).min(free - beyond), height);
         let mut l = Layout { body: Rect::from_min_size(outer.min + vec2(names, head), cells), cell, top, left };
-        let r = ui.interact(l.body, id, Sense::click());
+        let r = ui.interact(l.body, id, c.sense(false));
 
         let vertical = Extent { all: rows as f64, seen: f64::from(height / high), unit: high };
         let horizontal = Extent { all: columns as f64, seen: f64::from(l.body.width() / cell.x), unit: cell.x };
@@ -244,13 +296,9 @@ impl<'a> Matrix<'a> {
         let mut chosen = self.selected.as_ref().and_then(|s| **s).filter(|(row, column)| *row < rows && *column < columns);
         let known = id.with("known");
         let mut show = chosen != ui.data(|d| d.get_temp(known)).unwrap_or_default();
-        if r.has_focus() && !none {
-            keep_arrows(ui, id, true, true);
-            let (x, y, enter) = ui.input_mut(|i| {
-                let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;
-                let steps = (count(Key::ArrowRight) - count(Key::ArrowLeft), count(Key::ArrowDown) - count(Key::ArrowUp));
-                (steps.0, steps.1, count(Key::Enter) > 0)
-            });
+        if c.focused(ui, &r, true, true) && !none {
+            let (x, y, enter) =
+                ui.input_mut(|i| (steps(i, &c.right, &c.left) as isize, steps(i, &c.down, &c.up) as isize, pressed(i, &c.open) > 0));
             if (x, y) != (0, 0) && self.selected.is_some() {
                 let step = |at: usize, by: isize, count: usize| at.saturating_add_signed(by).min(count - 1);
                 chosen = Some(chosen.map_or((l.top.ceil() as usize, l.left.ceil() as usize), |(row, column)| {
@@ -276,14 +324,22 @@ impl<'a> Matrix<'a> {
         };
         // egui also takes Enter for a click, but that has no place.
         if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
-            r.request_focus();
+            c.focus(&r);
             let at = under(at);
             if self.selected.is_some() {
                 chosen = at;
                 out.selected |= choose(at, &mut self.selected);
             }
-            if r.double_clicked() {
+            if c.double_clicked(&r) {
                 out.opened = at;
+            }
+        }
+        let menu_at = asked(&r, &self.menu).and_then(under);
+        if menu_at.is_some() {
+            c.focus(&r);
+            if self.selected.is_some() {
+                chosen = menu_at;
+                out.selected |= choose(menu_at, &mut self.selected);
             }
         }
         ui.data_mut(|d| {
@@ -312,22 +368,24 @@ impl<'a> Matrix<'a> {
 
         let hovered = r.hover_pos().and_then(under);
         let lit = hovered.or(chosen);
-        self.names(ui, t, &l, outer, lit, turned);
-        self.cells(ui, t, &l, ends, chosen);
-        self.scale(ui, t, pos2(l.body.right(), outer.bottom() - line / 2.0), ends, l.body.width());
+        self.names(ui, t, &s, &l, outer, lit, turned);
+        self.cells(ui, t, &s, &l, ends, chosen);
+        self.scale(ui, t, &s, pos2(l.body.right(), outer.bottom() - line / 2.0), ends, l.body.width());
         draw::focus(ui, t, &r, l.body);
         if let Some(at) = hovered {
             let mut here = r.clone();
             here.interact_rect = l.rect(at).intersect(l.body);
-            tell(ui, &here, &say(at));
+            tell(ui, &here, &self.tooltip.as_ref().map_or_else(|| say(at), |tooltip| tooltip(at.0, at.1)));
         }
+        menu(ui, &r, menu_at, |(row, column)| *row < rows && *column < columns, &mut self.menu);
         out
     }
 
-    fn names(&self, ui: &mut Ui, t: &Theme, l: &Layout, outer: Rect, lit: Option<(usize, usize)>, turned: bool) {
+    #[expect(clippy::too_many_arguments)]
+    fn names(&self, ui: &mut Ui, t: &Theme, s: &MatrixSizes, l: &Layout, outer: Rect, lit: Option<(usize, usize)>, turned: bool) {
         let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
         let color = |lit: bool| if lit { p.text } else { p.muted };
-        let beside = t.scaled(BESIDE);
+        let beside = t.scaled(s.beside);
         let side = inside(ui, Rect::from_x_y_ranges(outer.left()..=l.body.left(), l.body.y_range()));
         for row in Layout::seen(l.top, l.body.height(), l.cell.y, self.count.0) {
             let at = pos2(outer.left(), l.rect((row, 0)).center().y);
@@ -344,7 +402,7 @@ impl<'a> Matrix<'a> {
                 continue;
             }
             let (middle, color) = (l.rect((0, column)).center().x, color(is_lit));
-            let most = if turned { t.scaled(TURNED) } else { l.cell.x };
+            let most = if turned { t.scaled(s.turned) } else { l.cell.x };
             let text = one_line(&above, &(self.columns)(column), small.clone(), color, most);
             if turned {
                 let shape = TextShape::new(pos2(middle - text.size().y / 2.0, bottom), text, color);
@@ -355,7 +413,7 @@ impl<'a> Matrix<'a> {
         }
     }
 
-    fn cells(&self, ui: &mut Ui, t: &Theme, l: &Layout, ends: (f64, f64), chosen: Option<(usize, usize)>) {
+    fn cells(&self, ui: &mut Ui, t: &Theme, s: &MatrixSizes, l: &Layout, ends: (f64, f64), chosen: Option<(usize, usize)>) {
         let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
         let inside = inside(ui, l.body);
         let painter = inside.painter();
@@ -364,14 +422,14 @@ impl<'a> Matrix<'a> {
         let columns = Layout::seen(l.left, l.body.width(), l.cell.x, self.count.1);
         for row in Layout::seen(l.top, l.body.height(), l.cell.y, self.count.0) {
             for column in columns.clone() {
-                let rect = l.rect((row, column)).shrink(GAP / 2.0);
+                let rect = l.rect((row, column)).shrink((s.gap / 2.0).min(l.cell.min_elem() / 2.0));
                 let amount = (self.amount)(row, column);
                 if !amount.is_finite() {
                     // Only its outline: nothing is known.
                     painter.rect_stroke(rect, 0.0, Stroke::new(HAIRLINE, p.line), viewr::egui::StrokeKind::Inside);
                     continue;
                 }
-                let color = colors.heat(Self::part(amount, ends));
+                let color = self.heat(&colors, amount, ends);
                 mesh.add_colored_rect(rect, color);
                 let on = readable_on(p, color);
                 texts.push((rect, painter.layout_no_wrap(self.write(amount, ends), small.clone(), on), on));
@@ -379,22 +437,22 @@ impl<'a> Matrix<'a> {
         }
         painter.add(Shape::mesh(mesh));
         // Written in all of them or in none, as a cell without an amount would look as if there was none.
-        if texts.iter().all(|(rect, text, _)| text.size().x + 2.0 * GAP <= rect.width()) {
+        if texts.iter().all(|(rect, text, _)| text.size().x + 2.0 * s.gap <= rect.width()) {
             for (rect, text, color) in texts {
                 painter.galley(rect.center() - text.size() / 2.0, text, color);
             }
         }
         if let Some(at) = chosen {
-            let rect = l.rect(at).shrink(CHOSEN / 2.0);
-            painter.rect_stroke(rect, 0.0, Stroke::new(CHOSEN, p.text), viewr::egui::StrokeKind::Middle);
+            let rect = l.rect(at).shrink(s.chosen / 2.0);
+            painter.rect_stroke(rect, 0.0, Stroke::new(s.chosen, p.text), viewr::egui::StrokeKind::Middle);
         }
     }
 
     /// The colours from the least to the most, which end here.
-    fn scale(&self, ui: &Ui, t: &Theme, right: viewr::egui::Pos2, ends: (f64, f64), room: f32) {
+    fn scale(&self, ui: &Ui, t: &Theme, s: &MatrixSizes, right: viewr::egui::Pos2, ends: (f64, f64), room: f32) {
         let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
-        let size = SCALE * t.scaled(1.0);
-        let beside = t.scaled(BESIDE) / 2.0;
+        let size = vec2(t.scaled(s.scale_width), t.scaled(s.scale_height));
+        let beside = t.scaled(s.beside) / 2.0;
         let [low, high] = [ends.0, ends.1].map(|v| one_line(ui, &self.write(v, ends), small.clone(), p.muted, room / 3.0));
         if low.size().x + high.size().x + size.x + 2.0 * beside > room {
             return;
@@ -404,8 +462,10 @@ impl<'a> Matrix<'a> {
         let bar = Rect::from_min_size(pos2(at.x - beside - size.x, right.y - size.y / 2.0), size);
         let mut mesh = Mesh::default();
         for i in 0..STEPS {
+            // Halved first, as the difference between the largest numbers is no number.
+            let amount = |i: usize| 2.0 * (ends.0 / 2.0 + (ends.1 / 2.0 - ends.0 / 2.0) * (i as f64 / (STEPS - 1) as f64));
             let x = |i: usize| bar.left() + bar.width() * i as f32 / STEPS as f32;
-            mesh.add_colored_rect(Rect::from_x_y_ranges(x(i)..=x(i + 1), bar.y_range()), colors.heat(i as f32 / (STEPS - 1) as f32));
+            mesh.add_colored_rect(Rect::from_x_y_ranges(x(i)..=x(i + 1), bar.y_range()), self.heat(&colors, amount(i), ends));
         }
         ui.painter().add(Shape::mesh(mesh));
         ui.painter().galley(pos2(bar.left() - beside - low.size().x, at.y), low, p.muted);

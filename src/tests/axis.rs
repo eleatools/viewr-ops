@@ -157,3 +157,26 @@ fn numbers_are_written_as_exactly_as_their_steps() {
     assert_eq!(axis.length(Span::new(0, 95 * MINUTE + 400)), "1:35:00");
     assert_eq!(Axis::positions().length(Span::new(5, 4101)), "4 096");
 }
+
+#[test]
+fn an_app_can_write_dates_and_is_told_what_each_is_for() {
+    let clock = Axis::clock().write(|at, part| match part {
+        AxisPart::Mark(apart) => format!("mark {} {}", at / HOUR, apart / HOUR),
+        AxisPart::Time(exact) => format!("time {at} {exact}"),
+        AxisPart::Day => format!("day {}", at / DAY),
+        AxisPart::Moment(exact) => format!("moment {at} {exact}"),
+    });
+    assert_eq!(labels(&clock, Span::new(DAY, DAY + 4 * HOUR), 5), ["mark 24 1", "mark 25 1", "mark 26 1", "mark 27 1", "mark 28 1"]);
+    assert_eq!(clock.time(7, SECOND), format!("time 0 {SECOND}"));
+    assert_eq!(clock.moment(7, 1), "moment 7 1");
+    assert_eq!(clock.describe(Span::new(0, DAY)), format!("moment 0 {SECOND} – moment {DAY} {SECOND}"));
+    // The day belongs to times. Marks that are days or longer say it themselves.
+    assert_eq!(clock.caption(Span::new(DAY, DAY + 4 * HOUR), 5, false).as_deref(), Some("day 1"));
+    assert_eq!(clock.caption(Span::new(0, 400 * DAY), 5, false), None);
+    let none = Axis::clock().write(|_, part| if part == AxisPart::Day { String::new() } else { "x".into() });
+    assert_eq!(none.caption(Span::new(0, HOUR), 5, false), None);
+    assert_eq!(Axis::clock().label(|_, _| "x".into()).caption(Span::new(0, HOUR), 5, false), None);
+    let places = Axis::positions().write(|at, part| format!("{at} {part:?}"));
+    assert_eq!(places.describe(Span::new(3, 5)), "3 Moment(1) – 4 Moment(1)");
+    assert_eq!(places.caption(Span::new(0, 5), 5, false), None);
+}

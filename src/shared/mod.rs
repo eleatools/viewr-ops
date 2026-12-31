@@ -2,6 +2,7 @@
 
 mod axis;
 mod colors;
+pub(crate) mod controls;
 pub(crate) mod draw;
 mod find;
 mod levels;
@@ -9,13 +10,15 @@ pub(crate) mod menu;
 mod ruler;
 mod scale;
 pub(crate) mod scroll;
+pub(crate) mod sizes;
 mod span;
 pub(crate) mod zoom;
 
-pub use axis::Axis;
+pub use axis::{Axis, AxisPart};
 pub(crate) use axis::{MILLISECOND, grouped, number};
 pub use colors::DataColors;
 pub(crate) use colors::readable_on;
+pub use controls::Controls;
 pub(crate) use find::{choose, find, first};
 pub(crate) use levels::{Fold, Levels};
 pub(crate) use ruler::Ruler;

@@ -60,15 +60,44 @@ struct Kept {
     bytes: Option<Span>,
     cell: Option<(usize, usize)>,
     node: Option<usize>,
+    /// With what number the app rolls sizes, colours and controls of its own, if it has them.
+    own: Option<u64>,
 }
 
 const VIEWS: usize = 8;
+
+/// Gives a view sizes that no one would choose, when the app has its own.
+macro_rules! odd {
+    ($view:expr, $own:expr, $($size:ident)*) => {
+        $view.sizes(|s| {
+            if let Some(mut dice) = $own.map(Dice) {
+                $(s.$size = dice.of(&[s.$size, s.$size, 0.0, 0.01, 3.0, 47.0, 900.0, 1e30, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);)*
+            }
+        })
+    };
+}
 
 /// Draws one of the views with difficult data, in this height if there is one.
 fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn Fn() -> Axis<'static>, kept: &mut Kept) {
     let (n, name) = (PLACES.len(), |i: usize| NAMES[i % NAMES.len()]);
     let place = |i: usize| PLACES[(i * n / count.max(1)).min(n - 1)];
     let status = |i: usize| [None, Some(viewr::Status::Warn), Some(viewr::Status::Error), Some(viewr::Status::Ok)][i % 4];
+    let own = kept.own;
+    let color =
+        |i: usize| own.filter(|own| !own.wrapping_add(i as u64).is_multiple_of(3)).map(|_| viewr::egui::Color32::from_rgb(i as u8, 9, 200));
+    let controls = |c: &mut Controls| {
+        if let Some(mut dice) = own.map(|own| Dice(own + 7)) {
+            for on in [&mut c.drag, &mut c.zoom, &mut c.double_click, &mut c.keyboard] {
+                *on = dice.below(4) > 0;
+            }
+            // Keys that are none, or that do several things at once.
+            for keys in [&mut c.left, &mut c.down, &mut c.page_up, &mut c.last, &mut c.zoom_in, &mut c.everything, &mut c.open] {
+                *keys =
+                    dice.of(&[keys.clone(), keys.clone(), vec![], vec![Key::ArrowDown, Key::ArrowDown, Key::Home, Key::Tab, Key::Escape]]);
+            }
+        }
+    };
+    let span_items = |ui: &mut Ui, key: &Span| _ = viewr::MenuItem::new(format!("{key:?}")).show(ui);
     let items = |ui: &mut Ui, key: &usize| _ = viewr::MenuItem::new(key.to_string()).show(ui);
     /// Sets the height, when there is one.
     macro_rules! sized {
@@ -79,21 +108,20 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
     }
     match view {
         0 => {
-            _ = sized!(ActivityBarWithId(ActivityBar::new(Span::new(place(0), place(count)), count, |i| AMOUNTS[i % n])))
-                .0
-                .axis(axis())
-                .range(&mut kept.range)
-                .show(ui)
+            let bar = sized!(ActivityBarWithId(ActivityBar::new(Span::new(place(0), place(count)), count, |i| AMOUNTS[i % n]))).0;
+            let bar = if own.is_some() { bar.tooltip(name).menu(span_items) } else { bar };
+            _ = odd!(bar, own, gap edge grab).controls(controls).axis(axis()).range(&mut kept.range).show(ui)
         }
         1 => {
             let events = Events::new(count, |i| (Span::new(place(i), PLACES[i * 5 % n]), status(i)));
             let gaps = [Span::new(i128::MIN, 0)];
             let lanes = [
                 Lane::new(name(1), &events).label(name).text(name).gaps(&gaps),
-                Lane::new(name(4), &events).key(|i| i + count).label(name),
+                Lane::new(name(4), &events).key(|i| i + count).label(name).tooltip(name),
             ];
             let links: Vec<_> = (0..20).map(|i| Link::new((i % 3, i * 3), (i % 2, i * 7))).collect();
-            _ = sized!(Timeline::new(&lanes))
+            _ = odd!(sized!(Timeline::new(&lanes)), own, row bar lane apart moment beside names chosen arrow)
+                .controls(controls)
                 .axis(axis())
                 .links(&links)
                 .range(&mut kept.range)
@@ -106,20 +134,24 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             let line = || Line::new(name(4), count, |i| (place(i), AMOUNTS[i % n]));
             let lines = [line().extremes(&extremes), line().gap(5), Line::new("", 1, |_| (0, f64::MAX))];
             let limits = AMOUNTS.map(|v| Threshold::new(v, name(1)));
-            _ = sized!(LineChart::new(&lines)).axis(axis()).thresholds(&limits).range(&mut kept.range).select(&mut kept.moment).show(ui);
+            let chart = odd!(sized!(LineChart::new(&lines)), own, line dot point swatch beside between marks_apart dash dash_gap);
+            let chart = if own.is_some() { chart.menu(|ui, moment| items(ui, &(*moment as usize))) } else { chart };
+            _ = chart.controls(controls).axis(axis()).thresholds(&limits).range(&mut kept.range).select(&mut kept.moment).show(ui);
         }
         3 => {
             let stream = Stream::new(count, name).at(axis(), place).source(name).status(status).range(kept.range).dropped(kept.dropped);
             // Parts that are not in the text, are inside a character, or are the wrong way round.
             #[expect(clippy::reversed_empty_ranges)]
             let parts = |i: usize| vec![i % 5..i % 7, 1..2, 3..usize::MAX, usize::MAX..usize::MAX, 4..1, 0..0];
-            _ = sized!(stream).select(&mut kept.line).highlight(parts).menu(items).show(ui);
+            let stream = odd!(sized!(stream), own, line_gap between side sources).color(color).controls(controls);
+            let stream = if own.is_some() { stream.tooltip(name) } else { stream };
+            _ = stream.select(&mut kept.line).highlight(parts).menu(items).show(ui);
         }
         4 => {
             let columns = [viewr::Column::new(name(1)), viewr::Column::new(name(4)).right()];
             // Depths that jump, and start anywhere.
             let tree = TreeTable::new(&columns, count, |i| [3, 0, 7, 1, usize::MAX, 2][i % 6]);
-            let tree = sized!(tree);
+            let tree = odd!(sized!(tree), own, indent arrow_room arrow arrow_line);
             let tree = if count.is_multiple_of(2) { tree.select(&mut kept.row) } else { tree.select_many(&mut kept.rows) };
             _ = tree.closed(&mut kept.closed).show(ui, |row| {
                 row.text(name(row.index()));
@@ -132,17 +164,25 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
         5 => {
             let regions: Vec<_> = PLACES.windows(2).map(|p| Region::new(Span::new(p[0], p[1]), name(1))).collect();
             let hex = HexView::new(count as u64, |i| (i % 3 > 0).then_some(i as u8)).start(u64::MAX - count as u64 / 2);
-            _ = sized!(hex).regions(&regions).select(&mut kept.bytes).show(ui);
+            let hex = odd!(sized!(hex), own, row_gap side between group_gap underline).byte_color(|i| color(i as usize)).controls(controls);
+            let hex = if own.is_some() { hex.tooltip(|i| name(i as usize)).menu(span_items) } else { hex };
+            _ = hex.regions(&regions).select(&mut kept.bytes).show(ui);
         }
         6 => {
             let side = count.min(300);
             let matrix = Matrix::new(side, side, |row, column| AMOUNTS[(row + column) % n]).rows(name).columns(name);
-            _ = sized!(matrix).select(&mut kept.cell).show(ui);
+            let matrix = odd!(sized!(matrix), own, narrowest widest cell_height gap beside names turned scale_width scale_height chosen);
+            let matrix = matrix.color(|v| color(v as usize)).controls(controls);
+            let matrix = if own.is_some() { matrix.tooltip(|row, _| name(row)).menu(|ui, cell| items(ui, &cell.0)) } else { matrix };
+            _ = matrix.select(&mut kept.cell).show(ui);
         }
         _ => {
             let nodes = count.min(60);
             let graph = Graph::new(nodes, name).links(count.min(100), |i| (i % 7, i * 3)).kinds(&NAMES, |i| i * 5).status(status);
-            _ = sized!(graph).link_text(name).link_status(status).select(&mut kept.node).menu(items).show(ui);
+            let graph = odd!(sized!(graph), own, node status name_width name_gap edges arrow line chosen).controls(controls);
+            let graph = graph.color(color).link_color(color);
+            let graph = if own.is_some() { graph.tooltip(name).link_tooltip(name) } else { graph };
+            _ = graph.link_text(name).link_status(status).select(&mut kept.node).menu(items).show(ui);
         }
     }
 }
@@ -185,12 +225,16 @@ fn input() -> Vec<Vec<Event>> {
     out
 }
 
-fn check(shapes: &[ClippedShape], what: &str) {
+/// Nothing is much wider than the window, unless the app wants it to be.
+const FURTHEST: f32 = 10.0 * WIDTH;
+const FURTHEST_OWN: f32 = 1000.0 * WIDTH;
+
+fn check(shapes: &[ClippedShape], most: f32, what: &str) {
     // Text without a character has no size at all.
     let empty = |s: &&ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text().is_empty());
     for shape in shapes.iter().filter(|s| !empty(s)) {
         let place = shape.shape.visual_bounding_rect();
-        assert!(!place.any_nan() && (place.is_negative() || place.width() < 10.0 * WIDTH), "{what}: {place:?} {:?}", shape.shape);
+        assert!(!place.any_nan() && (place.is_negative() || place.width() < most), "{what}: {place:?} {:?}", shape.shape);
     }
 }
 
@@ -203,7 +247,7 @@ fn no_data_and_no_input_upsets_a_view() {
             for (i, events) in input().into_iter().enumerate() {
                 let axes: [fn() -> Axis<'static>; 3] = [Axis::clock, Axis::elapsed, Axis::addresses];
                 let shapes = frame(&ctx, i as f64 * 0.09, events, |ui| draw(ui, view, count, None, &axes[i % 3], &mut kept));
-                check(&shapes, &format!("view {view} with {count}, step {i}"));
+                check(&shapes, FURTHEST, &format!("view {view} with {count}, step {i}"));
             }
         }
     }
@@ -226,9 +270,10 @@ fn what_is_chosen_need_not_be_there() {
             bytes: Some(Span::new(i128::MIN, i128::MAX)),
             cell: Some((far, far)),
             node: Some(far),
+            own: None,
         };
         for (i, count) in [100, 100, 0, 3].into_iter().enumerate() {
-            check(&frame(&ctx, i as f64, vec![], |ui| draw(ui, view, count, None, &Axis::clock, &mut kept)), "far away");
+            check(&frame(&ctx, i as f64, vec![], |ui| draw(ui, view, count, None, &Axis::clock, &mut kept)), FURTHEST, "far away");
         }
     }
 }
@@ -428,10 +473,11 @@ fn shake(view: usize, seed: u64, frames: usize) {
             9 => kept.dropped = dice.of(&[0, 1, 60, 1 << 40]),
             10 => enabled = dice.below(4) > 0,
             11 => bars = dice.of(&[ScrollStyle::floating(), ScrollStyle::thin(), ScrollStyle::solid()]),
+            12 => kept.own = (dice.below(3) > 0).then(|| dice.below(1 << 40) as u64 + 1),
             _ => {}
         }
         let (axis, events) = (dice.of(&[Axis::clock as fn() -> Axis<'static>, Axis::elapsed, Axis::addresses]), dice.events(&mut at));
-        let what = format!("view {view}, seed {seed}, step {step}: {count} {height:?} {width:?} {events:?}");
+        let what = format!("view {view}, seed {seed}, step {step}: own {:?} {count} {height:?} {width:?} {events:?}", kept.own);
         let run = || {
             let shapes = frame(&ctx, step as f64 * 0.04, events, |ui| {
                 if let Some(width) = width {
@@ -443,7 +489,7 @@ fn shake(view: usize, seed: u64, frames: usize) {
                 ui.spacing_mut().scroll = bars;
                 draw(ui, view, count, height, &axis, &mut kept);
             });
-            check(&shapes, &what);
+            check(&shapes, if kept.own.is_some() { FURTHEST_OWN } else { FURTHEST }, &what);
             // egui writes over what has the id of something else.
             assert!(!texts(&shapes).iter().any(|text| text.contains("use of") && text.contains("ID")), "{what}");
             ctx.tessellate(shapes, 1.0);

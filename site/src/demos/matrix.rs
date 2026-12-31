@@ -1,10 +1,16 @@
-use super::{Demo, Height, Own};
+use super::{ACCENT, Changes, Demo, Height, Own, TOOLTIPS, WALKS, WALKS_CODE, walks};
 use crate::{
     code::{Chain, function, with},
     samples::failures::{DAYS, failures},
 };
-use viewr::{Status, Switch, egui::Ui, notify};
+use viewr::{MenuItem, Status, Switch, egui::Ui, notify};
 use viewr_ops::Matrix;
+
+const MENU: &str = "|ui, (day, hour)| {
+            if MenuItem::new(\"Copy\").show(ui).clicked() {
+                ui.ctx().copy_text(format!(\"{}, {hour:02}:00\", DAYS[*day]));
+            }
+        }";
 
 #[derive(Clone)]
 pub struct MatrixDemo {
@@ -14,6 +20,8 @@ pub struct MatrixDemo {
     chosen: Option<(usize, usize)>,
     between: bool,
     height: Height,
+    menu: bool,
+    changes: Changes,
     own: Own,
 }
 
@@ -26,6 +34,8 @@ impl Default for MatrixDemo {
             chosen: None,
             between: false,
             height: Height { on: false, points: 160.0 },
+            menu: true,
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -42,6 +52,15 @@ impl Demo for MatrixDemo {
             self.between => between(0.0, 50.0);
             self.selects => select(&mut self.chosen => "chosen");
             self.height.on => height(self.height.points);
+            self.menu => menu(|ui, (day, hour)| {
+                if MenuItem::new("Copy").show(ui).clicked() {
+                    ui.ctx().copy_text(format!("{}, {hour:02}:00", DAYS[*day]));
+                }
+            } => MENU);
+            self.changes.sizes => sizes(|s| (s.cell_height, s.gap) = (34.0, 6.0) => "|s| (s.cell_height, s.gap) = (34.0, 6.0)");
+            self.changes.colors => color(|failures| (failures >= 30.0).then_some(ACCENT) => "|failures| (failures >= 30.0).then_some(Color32::from_rgb(214, 112, 48))");
+            self.changes.tooltips => tooltip(|day, hour| format!("{} at {hour}: {}", DAYS[day], failures[day][hour]) => "|day, hour| format!(\"{} at {hour}: {}\", DAYS[day], failures[day][hour])");
+            self.changes.controls => controls(walks => WALKS_CODE);
         );
         own!(matrix, code, self.own);
         if let Some((day, hour)) = matrix.show(ui).opened {
@@ -64,6 +83,8 @@ impl Demo for MatrixDemo {
         Switch::new(&mut self.names, "Names").show(ui);
         Switch::new(&mut self.selects, "Can choose a cell").show(ui);
         Switch::new(&mut self.between, "Strongest colour from 50 on").show(ui);
+        Switch::new(&mut self.menu, "A menu on right-click").show(ui);
+        self.changes.options(ui, ["Larger cells", "Orange from 30 on", TOOLTIPS, WALKS]);
         self.height.option(ui, 120.0..=400.0);
         self.own.options(ui);
     }
@@ -77,6 +98,8 @@ impl MatrixDemo {
             selects: on(1),
             between: on(2),
             height: Height { on: on(3), points: 160.0 },
+            menu: on(4),
+            changes: Changes::all(on(4)),
             own: Own::some(on(4)),
             ..Self::default()
         })

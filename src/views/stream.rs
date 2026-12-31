@@ -2,30 +2,23 @@
 
 use super::{Overrides, ViewResponse};
 use crate::shared::{
-    Axis, MILLISECOND, Span, choose,
-    draw::{
-        self, HAIRLINE, dense, free_height, free_width, inside, keep_arrows, mono_font, one_line, row_height, small_font, tell, text_at,
-        usable,
-    },
+    Axis, Controls, MILLISECOND, Span, choose,
+    controls::pressed,
+    draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, text_at, usable},
     find, first, grouped,
     menu::{Items, asked, menu},
     scroll::{self, Extent},
+    sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
     Button, Highlight, Status, Theme,
-    egui::{Align, Event, Galley, Id, Layout, Rect, RichText, Role, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2},
+    egui::{Align, Color32, Event, Galley, Id, Layout, Rect, RichText, Role, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2},
 };
 
 /// The height without anything that says otherwise, in lines.
 const LINES: f32 = 12.0;
-/// The space above and below a line, comfortable and compact, between its parts, and at the sides.
-const ABOVE: [f32; 2] = [3.0, 0.5];
-const BETWEEN: f32 = 12.0;
-const SIDE: f32 = 6.0;
 const NARROWEST: f32 = 80.0;
-/// The most of the width that the sources take.
-const SOURCES: f32 = 0.22;
 /// The space beside the button that goes to the end.
 const AWAY: f32 = 8.0;
 
@@ -95,16 +88,35 @@ pub struct Stream<'a, K = usize> {
     selected: Option<&'a mut Option<K>>,
     menu: Option<Items<'a, K>>,
     highlight: Option<Parts<'a>>,
+    color: Option<Box<dyn Fn(usize) -> Option<Color32> + 'a>>,
+    tooltip: Option<Box<dyn Fn(usize) -> String + 'a>>,
     follow: Option<&'a mut bool>,
     dropped: usize,
     range: Option<Span>,
     height: Option<f32>,
     empty: String,
     name: String,
+    controls: Controls,
+    sizes: Change<'a, StreamSizes>,
     over: Overrides,
 }
 
-view!(id ['a, K] Stream<'a, K>);
+view!(id ['a, K] Stream<'a, K>, StreamSizes);
+controls!(['a, K] Stream<'a, K>);
+
+sizes! {
+    /// The sizes of what a [`Stream`] draws.
+    StreamSizes {
+        /// The space between two lines.
+        line_gap: 3.0 / 0.5,
+        /// The space between the parts of a line.
+        between: 12.0,
+        /// The space at both sides.
+        side: 6.0,
+        /// The most that the sources take, as a part of the width.
+        sources: 0.22,
+    }
+}
 
 impl<'a> Stream<'a> {
     /// This many lines, from the oldest to the newest. `text` gives one by its index.
@@ -119,12 +131,16 @@ impl<'a> Stream<'a> {
             selected: None,
             menu: None,
             highlight: None,
+            color: None,
+            tooltip: None,
             follow: None,
             dropped: 0,
             range: None,
             height: None,
             empty: String::new(),
             name: String::new(),
+            controls: Controls::default(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -134,7 +150,26 @@ impl<'a, K> Stream<'a, K> {
     /// The key your app knows a line by, given its index. By default, that is its number, counted from the first line there ever was.
     /// Call this before [`select`](Self::select) and [`menu`](Self::menu).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> Stream<'a, L> {
-        let Self { count, text, at, status, source, highlight, follow, dropped, range, height, empty, name, over, .. } = self;
+        let Self {
+            count,
+            text,
+            at,
+            status,
+            source,
+            highlight,
+            color,
+            tooltip,
+            follow,
+            dropped,
+            range,
+            height,
+            empty,
+            name,
+            controls,
+            sizes,
+            over,
+            ..
+        } = self;
         let key = Box::new(move |i, _| key(i));
         Stream {
             count,
@@ -146,12 +181,16 @@ impl<'a, K> Stream<'a, K> {
             selected: None,
             menu: None,
             highlight,
+            color,
+            tooltip,
             follow,
             dropped,
             range,
             height,
             empty,
             name,
+            controls,
+            sizes,
             over,
         }
     }
@@ -185,6 +224,16 @@ impl<'a, K> Stream<'a, K> {
     /// ellipsis is marked.
     pub fn highlight(mut self, parts: impl Fn(usize) -> Vec<Range<usize>> + 'a) -> Self {
         self.highlight = Some(Box::new(parts));
+        self
+    }
+    /// The colour of the text of a line. `None` is that of other text.
+    pub fn color(mut self, color: impl Fn(usize) -> Option<Color32> + 'a) -> Self {
+        self.color = Some(Box::new(color));
+        self
+    }
+    /// A tooltip for each line, by its index, in place of the text of one that is cut off. An empty one is not shown.
+    pub fn tooltip<S: Into<String>>(mut self, tooltip: impl Fn(usize) -> S + 'a) -> Self {
+        self.tooltip = Some(Box::new(move |i| tooltip(i).into()));
         self
     }
     /// Whether the newest line is followed, for an app that shows or sets that itself.
@@ -234,8 +283,9 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let mut out = ViewResponse { selected: false, opened: None };
+        let (s, c) = (StreamSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
-        let row = (row_height(ui, &t.text_font()).max(row_height(ui, &mono)) + dense(t, ABOVE)).ceil();
+        let row = (row_height(ui, &t.text_font()).max(row_height(ui, &mono)) + t.scaled(s.line_gap)).ceil();
         let head = if self.at.as_ref().is_some_and(|(axis, _)| axis.day(0).is_some()) { row } else { 0.0 };
         let width = free_width(ui, t.scaled(NARROWEST));
         let height = self.height.or_else(|| free_height(ui)).unwrap_or(LINES * row + head).max(head + row);
@@ -251,7 +301,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         let extent = Extent { all: count as f64, seen, unit: row };
         let bar = if extent.furthest() > 0.0 { scroll::room(ui) } else { 0.0 };
         let body = view.with_max_x(view.right() - bar);
-        let r = ui.interact(body, id, Sense::click());
+        let r = ui.interact(body, id, c.sense(false));
 
         // The scroll position is counted from the first line ever, so that dropping or filtering lines does not move it.
         let base = (self.dropped + from) as f64;
@@ -278,13 +328,12 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             scroll::reveal(&mut top, extent, at as f64, at as f64 + 1.0);
             follow = false;
         }
-        if r.has_focus() {
-            keep_arrows(ui, id, false, true);
+        if c.focused(ui, &r, false, true) {
             let now = chosen.and_then(|at| at.checked_sub(self.dropped + from)).filter(|at| *at < count);
             // Without a chosen line, the keys start from what is in view.
             let selects = self.selected.is_some();
             let start = now.or_else(|| (count > 0).then_some(if selects && follow { count } else { top as usize }));
-            if let Some(to) = scroll::walk(ui, start, count, (seen as usize).saturating_sub(1)) {
+            if let Some(to) = scroll::walk(ui, &c, start, count, (seen as usize).saturating_sub(1)) {
                 if selects {
                     chosen = Some(to + from + self.dropped);
                     out.selected |= choose(chosen.map(|at| self.number(at)), &mut self.selected);
@@ -297,7 +346,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             if let Some(at) = chosen.map(|at| at - self.dropped) {
                 let (enter, copy) = ui.input_mut(|i| {
                     let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
-                    (i.consume_key(viewr::egui::Modifiers::NONE, viewr::egui::Key::Enter), copy)
+                    (pressed(i, &c.open) > 0, copy)
                 });
                 if enter {
                     out.opened = Some((self.key)(at, self.dropped));
@@ -315,20 +364,20 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         };
         // egui also takes Enter for a click, but that has no place.
         if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
-            r.request_focus();
+            c.focus(&r);
             let at = line_at(at.y);
             if self.selected.is_some() {
                 chosen = at.map(|at| at + from + self.dropped);
                 out.selected |= choose(chosen.map(|at| self.number(at)), &mut self.selected);
                 follow &= at.is_none();
             }
-            if r.double_clicked() {
+            if c.double_clicked(&r) {
                 out.opened = at.map(|at| (self.key)(at + from, self.dropped));
             }
         }
         let under = asked(&r, &self.menu).and_then(|at| line_at(at.y)).map(|at| at + from + self.dropped);
         if under.is_some() {
-            r.request_focus();
+            c.focus(&r);
             if self.selected.is_some() {
                 (chosen, follow) = (under, false);
                 out.selected |= choose(under.map(|at| self.number(at)), &mut self.selected);
@@ -353,11 +402,21 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         if ui.is_rect_visible(outer) {
             let first = top.floor();
             let hovered = r.hover_pos().and_then(|at| line_at(at.y));
-            self.lines(ui, t, (body, row), (from + first as usize, to), (first - top) as f32 * row, chosen, hovered.map(|h| h + from), &r);
+            self.lines(
+                ui,
+                t,
+                &s,
+                (body, row),
+                (from + first as usize, to),
+                (first - top) as f32 * row,
+                chosen,
+                hovered.map(|h| h + from),
+                &r,
+            );
             if head > 0.0 && count > 0 {
                 // The day of the first line in view, as each line has only its time.
                 let day = self.at.as_ref().and_then(|(axis, at)| axis.day(at(from + (top.ceil() as usize).min(count - 1))));
-                let middle = pos2(outer.left() + t.scaled(SIDE), outer.top() + head / 2.0);
+                let middle = pos2(outer.left() + t.scaled(s.side), outer.top() + head / 2.0);
                 text_at(ui, middle, &day.unwrap_or_default(), small.clone(), p.muted, width);
                 ui.painter().hline(outer.x_range(), view.top() - HAIRLINE / 2.0, Stroke::new(HAIRLINE, p.line));
             }
@@ -386,6 +445,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         &self,
         ui: &mut Ui,
         t: &Theme,
+        s: &StreamSizes,
         (view, row): (Rect, f32),
         (first, end): (usize, usize),
         above: f32,
@@ -395,14 +455,14 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
     ) {
         let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
         let inside = inside(ui, view);
-        let (ui, side, between) = (&inside, t.scaled(SIDE), t.scaled(BETWEEN));
+        let (ui, side, between) = (&inside, t.scaled(s.side), t.scaled(s.between));
         let last = end.min(first + (view.height() / row).ceil() as usize + 1);
         let times = self.at.as_ref().map(|(axis, at)| {
             let time = |i| one_line(ui, &axis.time(at(i), MILLISECOND), mono.clone(), p.muted, view.width() / 2.0);
             (first..last).map(time).collect::<Vec<_>>()
         });
         let sources = self.source.as_ref().map(|source| {
-            let source = |i| one_line(ui, &source(i), small.clone(), p.muted, view.width() * SOURCES);
+            let source = |i| one_line(ui, &source(i), small.clone(), p.muted, view.width() * s.sources.min(1.0));
             (first..last).map(source).collect::<Vec<_>>()
         });
         // Columns only grow, so that the text does not jump while lines go by.
@@ -437,14 +497,19 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             let from = left + time + mark + source;
             let text = (self.text)(i);
             let parts = self.highlight.as_ref().map(|parts| parts(i)).unwrap_or_default();
-            let shown = RichText::new(&text).font(t.text_font()).color(p.text);
+            let color = self.color.as_ref().and_then(|color| color(i)).unwrap_or(p.text);
+            let shown = RichText::new(&text).font(t.text_font()).color(color);
             let shown = Highlight::new(shown, parts).layout(ui, view.right() - side - from);
-            if shown.elided && hovered == Some(i) {
+            if hovered == Some(i) {
                 let mut here = r.clone();
                 here.interact_rect = rect.with_min_x(from).intersect(view);
-                tell(ui, &here, &text);
+                match &self.tooltip {
+                    Some(tooltip) => tell(ui, &here, &tooltip(i)),
+                    None if shown.elided => tell(ui, &here, &text),
+                    None => {}
+                }
             }
-            ui.painter().galley(place(from, &shown), shown, p.text);
+            ui.painter().galley(place(from, &shown), shown, color);
         }
     }
 

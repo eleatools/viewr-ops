@@ -1,4 +1,4 @@
-use super::{Demo, Height, Own, clock, clock_code, clock_option};
+use super::{ACCENT, Changes, Demo, Height, Own, TOOLTIPS, WALKS, WALKS_CODE, clock, clock_code, clock_option, walks};
 use crate::{
     code::{Chain, function, with},
     samples::logs::{Message, message},
@@ -36,6 +36,7 @@ pub struct StreamDemo {
     searches: bool,
     find: String,
     height: Height,
+    changes: Changes,
     own: Own,
 }
 
@@ -55,6 +56,7 @@ impl Default for StreamDemo {
             searches: true,
             find: "reports".into(),
             height: Height { on: true, points: 300.0 },
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -85,6 +87,10 @@ impl Demo for StreamDemo {
                 }
             } => MENU);
             self.height.on => height(self.height.points);
+            self.changes.sizes => sizes(|s| (s.line_gap, s.between) = (12.0, 30.0) => "|s| (s.line_gap, s.between) = (12.0, 30.0)");
+            self.changes.colors => color(|i| (messages[i].service == "database").then_some(ACCENT) => "|i| (messages[i].service == \"database\").then_some(Color32::from_rgb(214, 112, 48))");
+            self.changes.tooltips => tooltip(|i| format!("{}: {}", messages[i].service, messages[i].text) => "|i| format!(\"{}: {}\", messages[i].service, messages[i].text)");
+            self.changes.controls => controls(walks => WALKS_CODE);
         );
         own!(stream, code, self.own);
         stream.show(ui);
@@ -113,6 +119,7 @@ impl Demo for StreamDemo {
         if self.searches {
             TextInput::new(&mut self.find).hint("Find").show(ui);
         }
+        self.changes.options(ui, ["More space", "The database in orange", TOOLTIPS, WALKS]);
         self.height.option(ui, 120.0..=500.0);
         self.own.options(ui);
     }
@@ -129,6 +136,7 @@ impl StreamDemo {
             statuses: on(3),
             selects: on(4),
             height: Height { on: on(5), points: 300.0 },
+            changes: Changes::all(on(6)),
             own: Own::some(on(6)),
             menu: on(7),
             searches: on(8),

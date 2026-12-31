@@ -1,4 +1,4 @@
-use super::{Demo, Height, Own};
+use super::{Changes, Demo, Height, Own};
 use crate::{
     code::{Chain, function, with},
     samples::{
@@ -22,6 +22,7 @@ pub struct TreeTableDemo {
     sorts: bool,
     sort: Option<Sort>,
     height: Height,
+    changes: Changes,
     own: Own,
 }
 
@@ -38,6 +39,7 @@ impl Default for TreeTableDemo {
             sorts: true,
             sort: None,
             height: Height { on: false, points: 260.0 },
+            changes: Changes::default(),
             own: Own::default(),
         }
     }
@@ -67,6 +69,7 @@ impl Demo for TreeTableDemo {
             self.closes => closed(&mut self.closed => "closed");
             self.sorts => sort(&mut self.sort => "sort");
             self.height.on => height(self.height.points);
+            self.changes.sizes => sizes(|s| (s.indent, s.arrow) = (32.0, 6.0) => "|s| (s.indent, s.arrow) = (32.0, 6.0)");
         );
         own!(table, code, self.own);
         let table = table.show(ui, |row| {
@@ -91,6 +94,7 @@ impl Demo for TreeTableDemo {
             Switch::new(&mut self.several, "Or several").show(ui);
         }
         Switch::new(&mut self.sorts, "Sorts by its headings").show(ui);
+        self.changes.options(ui, ["Further in, with larger arrows", "", "", ""]);
         self.height.option(ui, 120.0..=500.0);
         self.own.options(ui);
     }
@@ -131,6 +135,7 @@ impl TreeTableDemo {
             selects: on(1),
             sorts: on(2),
             height: Height { on: on(3), points: 260.0 },
+            changes: Changes::all(on(4)),
             own: Own::some(on(4)),
             several: on(5),
             ..Self::default()

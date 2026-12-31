@@ -6,7 +6,12 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 
 The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.
 
-- **Menus:** `Stream`, `Timeline` and `Graph` have `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is given the key of the item.
+- **Menus:** every view has `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is told which item it is for. In a `TreeTable`, each row has its own, with `row.menu`.
+- **Sizes:** every view has `sizes`, which changes the size of what it draws, such as `Graph::new(…).sizes(|s| s.node = 12.0)`.
+- **Colours:** `Stream`, `Matrix` and `Graph` have `color`, `HexView` has `byte_color`, and `Graph` has `link_color`, for items of your choice. `Threshold` has `color` too.
+- **Tooltips:** `tooltip` replaces the whole text under the pointer, or shows none. A `Lane` has it for its events, and `Graph` also has `link_tooltip`.
+- **Dates:** `Axis::write` writes dates and times your way, and is told what each is for.
+- **Mouse and keys:** every view but `TreeTable` has `controls`, which switches off dragging, zooming, double-clicking or the keyboard, and sets the keys.
 - **Searching:** `Stream` has `highlight`, which marks parts of a line, such as what a search found.
 - **Choosing several rows:** `TreeTable` has `select_many`, with Shift, Ctrl and Ctrl+A.
 - **Rows that move:** in a `TreeTable`, an open menu or a field in a cell stays with its row when others come before it.

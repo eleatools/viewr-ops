@@ -8,6 +8,7 @@ mod hex_view;
 mod line_chart;
 mod matrix;
 mod menu;
+mod own;
 mod robust;
 mod scroll;
 mod span;

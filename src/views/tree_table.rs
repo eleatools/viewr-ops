@@ -1,7 +1,10 @@
 //! A table of nested rows.
 
 use super::Overrides;
-use crate::shared::draw::{keep_arrows, usable};
+use crate::shared::{
+    draw::{keep_arrows, usable},
+    sizes::{Change, sizes},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,
@@ -13,13 +16,8 @@ use viewr::{
     egui::{CursorIcon, Id, Key, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
 };
 
-/// How much further in each level is, and the most levels that are.
-const INDENT: f32 = 16.0;
+/// The most levels that are further in.
 const DEEPEST: usize = 24;
-/// The room of an arrow, half its size and the width of its line.
-const ARROW_ROOM: f32 = 18.0;
-const ARROW: f32 = 4.0;
-const ARROW_LINE: f32 = 1.5;
 
 /// What the user did in a [`TreeTable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,10 +72,25 @@ pub struct TreeTable<'a, K = usize> {
     sort: Option<&'a mut Option<Sort>>,
     height: Option<f32>,
     empty: String,
+    sizes: Change<'a, TreeTableSizes>,
     over: Overrides,
 }
 
-view!(id ['a, K] TreeTable<'a, K>);
+view!(id ['a, K] TreeTable<'a, K>, TreeTableSizes);
+
+sizes! {
+    /// The sizes of what a [`TreeTable`] draws beside its columns.
+    TreeTableSizes {
+        /// How much further in each level is.
+        indent: 16.0,
+        /// The room of an arrow, before the first cell.
+        arrow_room: 18.0,
+        /// The size of an arrow, from its middle to its edge.
+        arrow: 4.0,
+        /// The width of the lines of an arrow.
+        arrow_line: 1.5,
+    }
+}
 
 impl<'a> TreeTable<'a> {
     /// A table with these columns and this many rows. `depth` gives how deep a row is, from 0, by its index.
@@ -92,6 +105,7 @@ impl<'a> TreeTable<'a> {
             sort: None,
             height: None,
             empty: String::new(),
+            sizes: None,
             over: Overrides::default(),
         }
     }
@@ -102,8 +116,8 @@ impl<'a, K> TreeTable<'a, K> {
     /// No two rows may have the same one, and its type has to be `Ord`, `Hash`, `Debug` and `Clone`. Call this before
     /// [`select`](Self::select) and [`closed`](Self::closed).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> TreeTable<'a, L> {
-        let Self { columns, count, depth, sort, height, empty, over, .. } = self;
-        TreeTable { columns, count, depth, key: Box::new(key), select: Select::None, closed: None, sort, height, empty, over }
+        let Self { columns, count, depth, sort, height, empty, sizes, over, .. } = self;
+        TreeTable { columns, count, depth, key: Box::new(key), select: Select::None, closed: None, sort, height, empty, sizes, over }
     }
     /// Lets the user choose a row. Your app keeps its key. One that your app chooses is brought into view, and its parents are opened.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
@@ -142,6 +156,7 @@ impl<'a, K> TreeTable<'a, K> {
 pub struct TreeRow<'r, 't> {
     row: &'r mut TableRow<'t>,
     t: &'r Theme,
+    s: &'r TreeTableSizes,
     index: usize,
     depth: usize,
     /// Whether it is open, when there is something inside it that can be hidden.
@@ -175,10 +190,10 @@ impl TreeRow<'_, '_> {
 
     /// The first cell, after its arrow.
     fn branch<R>(&mut self, name: &str, contents: impl FnOnce(&mut Ui) -> R) -> R {
-        let (t, open, id) = (self.t, self.open, self.id);
-        let indent = t.scaled(INDENT) * self.depth.min(DEEPEST) as f32;
+        let (t, s, open, id) = (self.t, self.s, self.open, self.id);
+        let indent = t.scaled(s.indent) * self.depth.min(DEEPEST) as f32;
         let (toggled, out) = self.row.cell(|ui| {
-            let room = t.scaled(ARROW_ROOM);
+            let room = t.scaled(s.arrow_room);
             let (_, space) = ui.allocate_space(vec2((indent + room - ui.spacing().item_spacing.x).max(0.0), ui.available_height()));
             let mut toggled = false;
             if let Some(open) = open {
@@ -187,7 +202,7 @@ impl TreeRow<'_, '_> {
                 let r = ui.interact(rect, id, Sense::CLICK).on_hover_cursor(CursorIcon::PointingHand);
                 r.widget_info(|| WidgetInfo::selected(Role::DisclosureTriangle, ui.is_enabled(), open, name));
                 let color = if r.hovered() { t.palette.text } else { t.palette.muted };
-                ui.painter().add(arrow(t, rect, open, color));
+                ui.painter().add(arrow(t, s, rect, open, color));
                 toggled = r.clicked();
             }
             (toggled, contents(ui))
@@ -198,11 +213,11 @@ impl TreeRow<'_, '_> {
 }
 
 /// An arrow that points down at what is open, and right at what is closed.
-fn arrow(t: &Theme, rect: Rect, open: bool, color: viewr::egui::Color32) -> Shape {
+fn arrow(t: &Theme, s: &TreeTableSizes, rect: Rect, open: bool, color: viewr::egui::Color32) -> Shape {
     let to = if open { Vec2::DOWN } else { Vec2::RIGHT };
-    let (c, size) = (pos2(rect.left() + t.scaled(ARROW + ARROW_LINE), rect.center().y), t.scaled(ARROW));
+    let (c, size) = (pos2(rect.left() + t.scaled(s.arrow + s.arrow_line), rect.center().y), t.scaled(s.arrow));
     let (side, tip) = (to.rot90() * size, to * size / 2.0);
-    Shape::line(vec![c - side - tip, c + tip, c + side - tip], Stroke::new(t.scaled(ARROW_LINE), color))
+    Shape::line(vec![c - side - tip, c + tip, c + side - tip], Stroke::new(t.scaled(s.arrow_line), color))
 }
 
 /// Which rows are chosen, if they can be.
@@ -319,6 +334,7 @@ impl<K: Ord + Clone + Hash + Debug + Send + Sync + 'static> TreeTable<'_, K> {
     }
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id, mut row: impl FnMut(&mut TreeRow<'_, '_>)) -> TreeTableResponse<K> {
+        let s = TreeTableSizes::of(t, self.sizes.take());
         let known = id.with("known");
         let before: Rows<K> = ui.data(|d| d.get_temp(known)).unwrap_or_default();
         let chosen = self.chosen(&before);
@@ -355,7 +371,7 @@ impl<K: Ord + Clone + Hash + Debug + Send + Sync + 'static> TreeTable<'_, K> {
             let key = (self.key)(index);
             let open = self.closed.as_ref().filter(|_| self.parent(index)).map(|closed| !closed.contains(&key));
             let (depth, id) = ((self.depth)(index), id.with(("arrow", key)));
-            let mut cells = TreeRow { row: cells, t, index, depth, open, first: true, toggled: false, id };
+            let mut cells = TreeRow { row: cells, t, s: &s, index, depth, open, first: true, toggled: false, id };
             row(&mut cells);
             if cells.toggled {
                 toggled = Some(index);
