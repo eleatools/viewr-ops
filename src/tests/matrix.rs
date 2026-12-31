@@ -93,7 +93,7 @@ fn the_keyboard_is_seen_also_when_a_cell_is_chosen() {
     let mut chosen = Some((1, 1));
     let mut ringed = |time: f64, input: Vec<Event>| {
         let shapes = frame(&ctx, time, input, |ui| _ = Matrix::new(3, 3, |a, b| a + b).select(&mut chosen).show(ui));
-        any_rect(&shapes, |r| r.stroke == crate::shared::draw::ring(&Theme::default()))
+        any_rect(&shapes, |r| r.stroke == Theme::default().ring())
     };
     ringed(0.0, vec![]);
     assert!(!ringed(1.0, vec![]));

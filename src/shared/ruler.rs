@@ -2,7 +2,7 @@
 
 use super::{
     Axis, Scale,
-    draw::{HAIRLINE, row_height, scaled, small_font},
+    draw::{HAIRLINE, row_height, small_font},
 };
 use std::sync::Arc;
 use viewr::{
@@ -36,16 +36,16 @@ struct Label {
 impl Ruler {
     /// The room it takes under a view.
     pub fn height(ui: &Ui, t: &Theme) -> f32 {
-        (scaled(t, MARK + UNDER_MARK) + row_height(ui, &small_font(t))).ceil()
+        (t.scaled(MARK + UNDER_MARK) + row_height(ui, &small_font(t))).ceil()
     }
 
     pub fn new(ui: &Ui, t: &Theme, axis: &Axis<'_>, scale: Scale) -> Self {
-        let (font, between, width) = (small_font(t), scaled(t, BETWEEN), scale.right - scale.left);
+        let (font, between, width) = (small_font(t), t.scaled(BETWEEN), scale.right - scale.left);
         let lay = |text: String, color| ui.painter().layout_no_wrap(text, font.clone(), color);
         if scale.span.is_empty() || width <= 0.0 {
             return Self { scale, labels: Vec::new(), caption: None };
         }
-        let mut most = ((width / scaled(t, NARROW)) as usize).max(1);
+        let mut most = ((width / t.scaled(NARROW)) as usize).max(1);
         // Fewer marks until every label has room, so that they are evenly spaced.
         let labels = loop {
             let lay = |tick: super::axis::Tick| {
@@ -93,8 +93,8 @@ impl Ruler {
 
     /// Draws the marks and labels below this height.
     pub fn draw(self, ui: &Ui, t: &Theme, top: f32) {
-        let (painter, mark, p) = (ui.painter(), scaled(t, MARK), &t.palette);
-        let below = top + mark + scaled(t, UNDER_MARK);
+        let (painter, mark, p) = (ui.painter(), t.scaled(MARK), &t.palette);
+        let below = top + mark + t.scaled(UNDER_MARK);
         if let Some(caption) = self.caption {
             painter.galley(pos2(self.scale.left, below), caption, p.text);
         }

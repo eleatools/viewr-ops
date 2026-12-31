@@ -10,7 +10,7 @@ use std::{
     collections::BTreeSet,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use viewr::{Card, Column, Page, Sort, Split, Status, Switch, Theme};
+use viewr::{Card, Column, Page, Sort, Split, Status, Switch, TextInput, Theme};
 use viewr_ops::{Axis, Extremes, Line, LineChart, Span, Stream, Threshold, TreeTable};
 
 const SECOND: i128 = 1_000_000_000;
@@ -59,6 +59,8 @@ struct App {
     process: Option<u32>,
     closed: BTreeSet<u32>,
     message: Option<usize>,
+    /// What is searched for in the messages.
+    find: String,
     /// Whether the charts follow the newest samples.
     live: bool,
     shown: Option<Span>,
@@ -79,6 +81,7 @@ impl App {
             process: None,
             closed: BTreeSet::new(),
             message: None,
+            find: String::new(),
             live: true,
             shown: None,
             moment: None,
@@ -189,12 +192,21 @@ impl App {
     }
 
     fn messages(&mut self, ui: &mut egui::Ui) {
-        let messages = &self.messages;
+        let field = TextInput::new(&mut self.find).hint("Find, and Enter for the next").show(ui);
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.find.is_empty() {
+            let (from, all) = (self.message.map_or(0, |i| i + 1), self.messages.len());
+            let next = (from..all).chain(0..from).find(|i| self.messages[*i].text.contains(&self.find));
+            // The list goes to the message that is chosen.
+            self.message = next.or(self.message);
+            field.request_focus();
+        }
+        let (messages, find) = (&self.messages, &self.find);
         Stream::new(messages.len(), |i| &messages[i].text)
             .at(Axis::clock(), |i| messages[i].at)
             .source(|i| messages[i].service)
             .status(|i| messages[i].status)
             .select(&mut self.message)
+            .highlight(|i| messages[i].text.match_indices(find).map(|(at, found)| at..at + found.len()).collect())
             .height(ui.available_height())
             .name("Messages")
             .show(ui);

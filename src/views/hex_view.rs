@@ -3,7 +3,9 @@
 use super::Overrides;
 use crate::shared::{
     DataColors, Span,
-    draw::{self, HAIRLINE, free_height, mono_font, one_line, row_height, scaled, small_font, tell, usable},
+    draw::{
+        self, HAIRLINE, dense, free_height, free_width, inside, keep_arrows, mono_font, one_line, row_height, small_font, tell, usable,
+    },
     grouped,
     scroll::{self, Extent},
 };
@@ -11,8 +13,7 @@ use std::{fmt::Write, sync::Arc};
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, Event, EventFilter, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense, Ui, UiBuilder,
-        WidgetInfo, pos2,
+        Color32, CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2,
         text::{LayoutJob, TextFormat},
         vec2,
     },
@@ -24,9 +25,9 @@ const WIDEST: u64 = 64;
 /// Bytes are in groups of so many, with one more character between them.
 const GROUP: u64 = 8;
 const GROUP_GAP: f32 = 1.0;
-/// The space between the columns, in characters, and above and below a row in points.
+/// The space between the columns, in characters, and above and below a row in points, comfortable and compact.
 const BETWEEN: f32 = 2.0;
-const ABOVE: f32 = 4.0;
+const ABOVE: [f32; 2] = [4.0, 1.0];
 const SIDE: f32 = 4.0;
 /// The fewest digits of an address, and the digits of a byte with the space after it.
 const DIGITS: usize = 8;
@@ -230,18 +231,20 @@ impl<'a> HexView<'a> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> Response {
         let (p, mono) = (&t.palette, mono_font(t));
-        let row = (row_height(ui, &mono) + scaled(t, ABOVE)).ceil();
+        let row = (row_height(ui, &mono) + dense(t, ABOVE)).ceil();
         /// Enough characters for the width of one to be exact.
         const MANY: usize = 64;
         let one = ui.painter().layout_no_wrap("0".repeat(MANY), mono.clone(), p.text).size().x / MANY as f32;
-        let width = usable(ui.available_width()).unwrap_or(0.0).max(one);
-        let side = scaled(t, SIDE);
+        let width = free_width(ui, one);
+        let side = t.scaled(SIDE);
 
         let last = u128::from(self.start) + u128::from(self.len.saturating_sub(1));
         let digits = format!("{last:x}").len().max(DIGITS);
         let needed = |per_row: u64| {
             let groups = per_row.saturating_sub(1) / GROUP;
-            (digits as f32 + 2.0 * BETWEEN + per_row as f32 * (BYTE + 1.0) + groups as f32 * GROUP_GAP) * one + 2.0 * side + scroll::room(t)
+            (digits as f32 + 2.0 * BETWEEN + per_row as f32 * (BYTE + 1.0) + groups as f32 * GROUP_GAP) * one
+                + 2.0 * side
+                + scroll::room(ui)
         };
         let fits = || WIDTHS.into_iter().find(|n| needed(*n) <= width).unwrap_or(WIDTHS[2]);
         let per_row = self.per_row.unwrap_or_else(fits);
@@ -251,7 +254,7 @@ impl<'a> HexView<'a> {
         let height = (rows.max(1) as f64 * f64::from(row)).min(most.into()) as f32;
         let (_, outer) = ui.allocate_space(vec2(width, height));
         let extent = Extent { all: rows as f64, seen: f64::from(height / row), unit: row };
-        let bar = if extent.furthest() > 0.0 { scroll::room(t) } else { 0.0 };
+        let bar = if extent.furthest() > 0.0 { scroll::room(ui) } else { 0.0 };
         let body = outer.with_max_x(outer.right() - bar);
         let mut r = ui.interact(body, id, Sense::click_and_drag());
 
@@ -262,7 +265,7 @@ impl<'a> HexView<'a> {
         let top_id = id.with("top");
         let top: f64 = ui.data(|d| d.get_temp(top_id)).unwrap_or_default();
         let mut l = Layout { per_row, one, row, body, hex, text, names, top };
-        scroll::scroll(ui, t, id, (body, outer.with_min_x(body.right())), extent, &mut l.top);
+        scroll::scroll(ui, id, scroll::DOWN, (body, outer.with_min_x(body.right())), extent, &mut l.top);
 
         // What is chosen, and from where to where when the user did that.
         let (held_id, known_id) = (id.with("held"), id.with("known"));
@@ -375,8 +378,7 @@ impl<'a> HexView<'a> {
             return out;
         }
 
-        let filter = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
+        keep_arrows(ui, r.id, true, true);
         let page = (extent.seen as u64).saturating_sub(1).max(1) * per_row;
         let (moves, extends, all, copy) = ui.input_mut(|i| {
             let mut moves = Vec::new();
@@ -438,8 +440,7 @@ impl<'a> HexView<'a> {
     fn rows(&self, ui: &mut Ui, t: &Theme, l: &Layout, rows: u64, digits: usize, chosen: Option<(u64, u64)>) {
         let (p, mono, colors) = (&t.palette, mono_font(t), DataColors::new(t));
         let color = |region: usize| self.regions[region].color.unwrap_or_else(|| colors.series(region));
-        let mut inside = ui.new_child(UiBuilder::new().max_rect(l.body));
-        inside.shrink_clip_rect(l.body);
+        let inside = inside(ui, l.body);
         let painter = inside.painter();
         let first = l.top as u64;
         let end = rows.min(first + (l.body.height() / l.row).ceil() as u64 + 1);
@@ -450,6 +451,7 @@ impl<'a> HexView<'a> {
             let line = Rect::from_x_y_ranges(l.body.x_range(), top..=top + l.row);
             let regions: Vec<_> = (0..count).map(|c| self.region(from + c)).collect();
 
+            painter.add(t.row(line, row as usize, false, false));
             // The background: each run of one region at once, in its tint or, when chosen, in that of the accent.
             let look = |column: u64| {
                 let place = from + column;
@@ -481,7 +483,7 @@ impl<'a> HexView<'a> {
                 painter.galley(pos2(x, middle - galley.size().y / 2.0), galley, p.text);
             };
             let address = format!("{:0digits$x}", u128::from(self.start) + u128::from(from));
-            draw(l.body.left() + scaled(t, SIDE), LayoutJob::single_section(address, format(p.muted)));
+            draw(l.body.left() + t.scaled(SIDE), LayoutJob::single_section(address, format(p.muted)));
             let (mut bytes, mut text) = (LayoutJob::default(), LayoutJob::default());
             for column in 0..count {
                 let byte = (self.byte)(from + column);

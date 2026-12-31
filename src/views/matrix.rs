@@ -3,23 +3,20 @@
 use super::{Overrides, ViewResponse};
 use crate::shared::{
     DataColors, choose,
-    draw::{self, HAIRLINE, free_height, one_line, row_height, scaled, small_font, tell, text_at, usable},
+    draw::{self, HAIRLINE, dense, free_height, free_width, inside, keep_arrows, one_line, row_height, small_font, tell, text_at, usable},
     number, readable_on,
     scroll::{self, Extent},
 };
 use std::sync::Arc;
 use viewr::{
     Theme,
-    egui::{
-        EventFilter, Id, Key, Mesh, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, emath::Numeric,
-        epaint::TextShape, pos2, vec2,
-    },
+    egui::{Id, Key, Mesh, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, epaint::TextShape, pos2, vec2},
 };
 
-/// The size of a cell: as wide as there is room for, between these, and this high.
+/// The size of a cell: as wide as there is room for, between these, and this high, comfortable and compact.
 const NARROWEST: f32 = 16.0;
 const WIDEST: f32 = 72.0;
-const HIGH: f32 = 24.0;
+const HIGH: [f32; 2] = [24.0, 19.0];
 /// The space between cells, and beside the names.
 const GAP: f32 = 2.0;
 const BESIDE: f32 = 8.0;
@@ -193,9 +190,9 @@ impl<'a> Matrix<'a> {
         let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
         let (rows, columns) = self.count;
         let none = rows == 0 || columns == 0;
-        let high = scaled(t, HIGH).max(line + GAP).round();
-        let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, NARROWEST));
-        let beside = scaled(t, BESIDE);
+        let high = dense(t, HIGH).max(line + GAP).round();
+        let width = free_width(ui, t.scaled(NARROWEST));
+        let beside = t.scaled(BESIDE);
 
         // Only the first names and those in view are measured, as there can be a million.
         const MEASURED: usize = 300;
@@ -208,13 +205,13 @@ impl<'a> Matrix<'a> {
         let names = widest(&self.rows, rows, top, width * NAMES);
         let names = if names > 0.0 { (names + beside).ceil() } else { 0.0 };
         let free = width - names;
-        let wide = |free: f32| (free / columns.max(1) as f32).clamp(scaled(t, NARROWEST), scaled(t, WIDEST));
-        let long = widest(&self.columns, columns, left, scaled(t, TURNED));
+        let wide = |free: f32| (free / columns.max(1) as f32).clamp(t.scaled(NARROWEST), t.scaled(WIDEST));
+        let long = widest(&self.columns, columns, left, t.scaled(TURNED));
         let turned = long + 2.0 * GAP > wide(free);
         let head = if long == 0.0 { 0.0 } else { (if turned { long } else { line } + beside / 2.0).ceil() };
         let foot = line + beside;
 
-        let bar = scroll::room(t);
+        let bar = scroll::room(ui);
         let across = wide(free) * columns as f32 > free + 0.5;
         let below = if across { bar } else { 0.0 };
         let around = head + below + foot;
@@ -233,13 +230,13 @@ impl<'a> Matrix<'a> {
         let view = outer.with_max_y(l.body.bottom());
         if down {
             let bar = Rect::from_min_size(l.body.right_top(), vec2(bar, height));
-            scroll::scroll(ui, t, id, (view, bar), vertical, &mut l.top);
+            scroll::scroll(ui, id, scroll::DOWN, (view, bar), vertical, &mut l.top);
         } else {
             l.top = 0.0;
         }
         if across {
             let bar = Rect::from_min_size(l.body.left_bottom(), vec2(l.body.width(), bar));
-            scroll::scroll(ui, t, id, (view, bar), horizontal, &mut l.left);
+            scroll::scroll(ui, id, scroll::ACROSS, (view, bar), horizontal, &mut l.left);
         } else {
             l.left = 0.0;
         }
@@ -248,8 +245,7 @@ impl<'a> Matrix<'a> {
         let known = id.with("known");
         let mut show = chosen != ui.data(|d| d.get_temp(known)).unwrap_or_default();
         if r.has_focus() && !none {
-            let filter = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-            ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+            keep_arrows(ui, id, true, true);
             let (x, y, enter) = ui.input_mut(|i| {
                 let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as isize;
                 let steps = (count(Key::ArrowRight) - count(Key::ArrowLeft), count(Key::ArrowDown) - count(Key::ArrowUp));
@@ -331,16 +327,14 @@ impl<'a> Matrix<'a> {
     fn names(&self, ui: &mut Ui, t: &Theme, l: &Layout, outer: Rect, lit: Option<(usize, usize)>, turned: bool) {
         let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
         let color = |lit: bool| if lit { p.text } else { p.muted };
-        let beside = scaled(t, BESIDE);
-        let mut side = ui.new_child(UiBuilder::new().max_rect(outer));
-        side.shrink_clip_rect(Rect::from_x_y_ranges(outer.left()..=l.body.left(), l.body.y_range()));
+        let beside = t.scaled(BESIDE);
+        let side = inside(ui, Rect::from_x_y_ranges(outer.left()..=l.body.left(), l.body.y_range()));
         for row in Layout::seen(l.top, l.body.height(), l.cell.y, self.count.0) {
             let at = pos2(outer.left(), l.rect((row, 0)).center().y);
             let width = l.body.left() - outer.left() - beside;
             text_at(&side, at, &(self.rows)(row), small.clone(), color(lit.is_some_and(|l| l.0 == row)), width);
         }
-        let mut above = ui.new_child(UiBuilder::new().max_rect(outer));
-        above.shrink_clip_rect(Rect::from_x_y_ranges(l.body.x_range(), outer.top()..=l.body.top()));
+        let above = inside(ui, Rect::from_x_y_ranges(l.body.x_range(), outer.top()..=l.body.top()));
         // When even turned names are wider than their columns, only some are shown.
         let every = if turned { (line / l.cell.x).ceil().max(1.0) as usize } else { 1 };
         let bottom = l.body.top() - beside / 2.0;
@@ -350,7 +344,7 @@ impl<'a> Matrix<'a> {
                 continue;
             }
             let (middle, color) = (l.rect((0, column)).center().x, color(is_lit));
-            let most = if turned { scaled(t, TURNED) } else { l.cell.x };
+            let most = if turned { t.scaled(TURNED) } else { l.cell.x };
             let text = one_line(&above, &(self.columns)(column), small.clone(), color, most);
             if turned {
                 let shape = TextShape::new(pos2(middle - text.size().y / 2.0, bottom), text, color);
@@ -363,8 +357,7 @@ impl<'a> Matrix<'a> {
 
     fn cells(&self, ui: &mut Ui, t: &Theme, l: &Layout, ends: (f64, f64), chosen: Option<(usize, usize)>) {
         let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
-        let mut inside = ui.new_child(UiBuilder::new().max_rect(l.body));
-        inside.shrink_clip_rect(l.body);
+        let inside = inside(ui, l.body);
         let painter = inside.painter();
         let mut texts = Vec::new();
         let mut mesh = Mesh::default();
@@ -400,8 +393,8 @@ impl<'a> Matrix<'a> {
     /// The colours from the least to the most, which end here.
     fn scale(&self, ui: &Ui, t: &Theme, right: viewr::egui::Pos2, ends: (f64, f64), room: f32) {
         let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
-        let size = SCALE * scaled(t, 1.0);
-        let beside = scaled(t, BESIDE) / 2.0;
+        let size = SCALE * t.scaled(1.0);
+        let beside = t.scaled(BESIDE) / 2.0;
         let [low, high] = [ends.0, ends.1].map(|v| one_line(ui, &self.write(v, ends), small.clone(), p.muted, room / 3.0));
         if low.size().x + high.size().x + size.x + 2.0 * beside > room {
             return;

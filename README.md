@@ -21,8 +21,8 @@ Timeline::new(&lanes).axis(Axis::clock()).range(&mut shown).select(&mut chosen).
 | `ActivityBar` | An overview to choose a range on | Events per minute over a day |
 | `Timeline` | Events in lanes, with arrows for what led to what | Logins, sessions and processes |
 | `LineChart` | Metrics with thresholds and gaps | CPU load, traffic |
-| `Stream` | A live log that follows the newest line | Messages of services |
-| `TreeTable` | A table of nested rows | A process tree, the fields of a packet |
+| `Stream` | A live log that follows the newest line and marks what a search found | Messages of services |
+| `TreeTable` | A table of nested rows, of which one or several can be chosen | A process tree, the fields of a packet |
 | `HexView` | Bytes with named regions | A file, memory, a packet |
 | `Matrix` | A heat map by row and column | Failed logins by day and hour |
 | `Graph` | Nodes and the links between them | Which host talks to which |
@@ -42,6 +42,7 @@ viewr-ops = "0.1"
 
 - **Your app keeps the data.** A view takes a count and a function that returns the item at an index. It only draws: collecting and parsing are up to your app.
 - **Your app keeps the range and the selection.** Views that are given the same ones move together and show the same choice.
+- **Your app fills the menus.** `Stream`, `Timeline` and `Graph` open them on a right-click, and say which item they are for.
 - **An `Axis` says what values are:** a clock, elapsed time, positions or addresses. They are whole numbers, exact to the nanosecond and to the last 64-bit address.
 
 ## Built on viewr

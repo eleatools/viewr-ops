@@ -4,9 +4,18 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 
 ## Unreleased
 
-Apps made for 0.1.0 need no changes.
+The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.
 
-- **viewr:** 0.2.3 or newer, which can be light or dark like the system. The views follow.
+- **Menus:** `Stream`, `Timeline` and `Graph` have `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is given the key of the item.
+- **Searching:** `Stream` has `highlight`, which marks parts of a line, such as what a search found.
+- **Choosing several rows:** `TreeTable` has `select_many`, with Shift, Ctrl and Ctrl+A.
+- **Rows that move:** in a `TreeTable`, an open menu or a field in a cell stays with its row when others come before it.
+- **Density:** every view takes less room in a compact theme. Before, only `TreeTable` did.
+- **Style:** the rows of `Stream` and `HexView` have the stripes or lines of the style, `Stream` shows a status with the symbols of viewr, and its button to the newest line is one of viewr's.
+- **Scroll bars:** they look like those of egui, and follow `spacing.scroll` in its style.
+- **Fixed:** a view that was scrolled out of sight could make components after it lose what they keep, such as the keyboard.
+- **Fixed:** the Tab key no longer stops at scroll bars, and those of a very narrow `Matrix` no longer get in each other's way.
+- **viewr:** 0.2.4 or newer, which can be light or dark like the system. The views follow.
 
 ## 0.1.0 (2026-12-31)
 

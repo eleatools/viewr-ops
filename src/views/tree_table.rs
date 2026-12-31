@@ -1,14 +1,16 @@
 //! A table of nested rows.
 
 use super::Overrides;
-use crate::shared::{
-    draw::{one_line, plain, scaled, usable},
-    find,
+use crate::shared::draw::{keep_arrows, usable};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
+    hash::Hash,
+    sync::Arc,
 };
-use std::{collections::BTreeSet, sync::Arc};
 use viewr::{
-    Column, Sort, Table, TableRow, Theme,
-    egui::{CursorIcon, EventFilter, Id, Key, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
+    Column, Highlight, Sort, Table, TableRow, Theme,
+    egui::{CursorIcon, Id, Key, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
 };
 
 /// How much further in each level is, and the most levels that are.
@@ -25,9 +27,9 @@ const ARROW_LINE: f32 = 1.5;
 pub struct TreeTableResponse<K> {
     /// The user chose another order, so that it is time to sort the rows.
     pub sorted: bool,
-    /// The user chose another row.
+    /// The user chose another row, or others.
     pub selected: bool,
-    /// The row that was double-clicked, or the chosen one when Enter was pressed.
+    /// The row that was double-clicked, or the one the keyboard was on when Enter was pressed.
     pub opened: Option<K>,
 }
 
@@ -56,18 +58,18 @@ pub struct TreeTableResponse<K> {
 ///
 /// Rows are given in reading order: each is followed by those inside it, one level deeper. All are open at first, and your app keeps
 /// which are closed. Only the rows on the screen are filled, but once one is closed, the depth of every row is read in every frame, which
-/// takes a few milliseconds for a million.
+/// takes a few milliseconds for a million. Every chosen row is looked up in every frame too, which takes as long for a hundred thousand.
 ///
 /// # Keys
 ///
-/// Those of a [`Table`]. Left closes a row or goes to its parent, and right opens it or goes to its first child.
+/// Those of a [`Table`]. Left closes a row or goes to its parent, and right opens it or goes to its first child, while one row is chosen.
 #[must_use = "nothing is drawn without `show`"]
 pub struct TreeTable<'a, K = usize> {
     columns: &'a [Column],
     count: usize,
     depth: Box<dyn Fn(usize) -> usize + 'a>,
     key: Box<dyn Fn(usize) -> K + 'a>,
-    selected: Option<&'a mut Option<K>>,
+    select: Select<'a, K>,
     closed: Option<&'a mut BTreeSet<K>>,
     sort: Option<&'a mut Option<Sort>>,
     height: Option<f32>,
@@ -85,7 +87,7 @@ impl<'a> TreeTable<'a> {
             count,
             depth: Box::new(depth),
             key: Box::new(|i| i),
-            selected: None,
+            select: Select::None,
             closed: None,
             sort: None,
             height: None,
@@ -97,14 +99,21 @@ impl<'a> TreeTable<'a> {
 
 impl<'a, K> TreeTable<'a, K> {
     /// The key your app knows a row by, given its index, such as a process id. Choices and closed rows then survive sorting and changes.
-    /// Call this before [`select`](Self::select) and [`closed`](Self::closed).
+    /// No two rows may have the same one, and its type has to be `Ord`, `Hash`, `Debug` and `Clone`. Call this before
+    /// [`select`](Self::select) and [`closed`](Self::closed).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> TreeTable<'a, L> {
         let Self { columns, count, depth, sort, height, empty, over, .. } = self;
-        TreeTable { columns, count, depth, key: Box::new(key), selected: None, closed: None, sort, height, empty, over }
+        TreeTable { columns, count, depth, key: Box::new(key), select: Select::None, closed: None, sort, height, empty, over }
     }
     /// Lets the user choose a row. Your app keeps its key. One that your app chooses is brought into view, and its parents are opened.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
-        self.selected = Some(selected);
+        self.select = Select::One(selected);
+        self
+    }
+    /// The same for any number of rows. Shift extends the choice, Ctrl adds or takes away a row that is clicked, and Ctrl+A chooses all that
+    /// are not hidden.
+    pub fn select_many(mut self, selected: &'a mut BTreeSet<K>) -> Self {
+        self.select = Select::Many(selected);
         self
     }
     /// Lets the user close rows, which hides those inside them. Your app keeps the keys of the closed ones.
@@ -151,14 +160,9 @@ impl TreeRow<'_, '_> {
     pub fn text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if !std::mem::take(&mut self.first) {
-            return self.row.text(plain(&text));
+            return self.row.text(text);
         }
-        let t = self.t;
-        self.branch(&text, |ui| {
-            let shown = one_line(ui, &text, t.text_font(), t.palette.text, ui.available_width());
-            let (rect, _) = ui.allocate_exact_size(vec2(shown.size().x, ui.available_height()), Sense::hover());
-            ui.painter().galley(pos2(rect.left(), rect.center().y - shown.size().y / 2.0), shown, t.palette.text);
-        });
+        self.branch(&text, |ui| _ = Highlight::new(&text, []).truncate().show(ui));
     }
     /// Fills a cell with components of your own, side by side.
     pub fn cell<R>(&mut self, contents: impl FnOnce(&mut Ui) -> R) -> R {
@@ -172,9 +176,9 @@ impl TreeRow<'_, '_> {
     /// The first cell, after its arrow.
     fn branch<R>(&mut self, name: &str, contents: impl FnOnce(&mut Ui) -> R) -> R {
         let (t, open, id) = (self.t, self.open, self.id);
-        let indent = scaled(t, INDENT) * self.depth.min(DEEPEST) as f32;
+        let indent = t.scaled(INDENT) * self.depth.min(DEEPEST) as f32;
         let (toggled, out) = self.row.cell(|ui| {
-            let room = scaled(t, ARROW_ROOM);
+            let room = t.scaled(ARROW_ROOM);
             let (_, space) = ui.allocate_space(vec2((indent + room - ui.spacing().item_spacing.x).max(0.0), ui.available_height()));
             let mut toggled = false;
             if let Some(open) = open {
@@ -196,12 +200,56 @@ impl TreeRow<'_, '_> {
 /// An arrow that points down at what is open, and right at what is closed.
 fn arrow(t: &Theme, rect: Rect, open: bool, color: viewr::egui::Color32) -> Shape {
     let to = if open { Vec2::DOWN } else { Vec2::RIGHT };
-    let (c, size) = (pos2(rect.left() + scaled(t, ARROW + ARROW_LINE), rect.center().y), scaled(t, ARROW));
+    let (c, size) = (pos2(rect.left() + t.scaled(ARROW + ARROW_LINE), rect.center().y), t.scaled(ARROW));
     let (side, tip) = (to.rot90() * size, to * size / 2.0);
-    Shape::line(vec![c - side - tip, c + tip, c + side - tip], Stroke::new(scaled(t, ARROW_LINE), color))
+    Shape::line(vec![c - side - tip, c + tip, c + side - tip], Stroke::new(t.scaled(ARROW_LINE), color))
 }
 
-impl<K: Ord + Clone + Send + Sync + 'static> TreeTable<'_, K> {
+/// Which rows are chosen, if they can be.
+enum Select<'a, K> {
+    None,
+    One(&'a mut Option<K>),
+    Many(&'a mut BTreeSet<K>),
+}
+
+impl<K: Ord> Select<'_, K> {
+    fn len(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::One(one) => usize::from(one.is_some()),
+            Self::Many(many) => many.len(),
+        }
+    }
+    fn has(&self, key: &K) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(one) => one.as_ref() == Some(key),
+            Self::Many(many) => many.contains(key),
+        }
+    }
+    /// Chooses these instead. Returns whether they are others.
+    fn set(&mut self, keys: BTreeSet<K>) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(one) => {
+                let now = keys.into_iter().next();
+                let other = **one != now;
+                **one = now;
+                other
+            }
+            Self::Many(many) => {
+                let other = **many != keys;
+                **many = keys;
+                other
+            }
+        }
+    }
+}
+
+/// Rows by their key, in the order of those, each with its place.
+type Rows<K> = Arc<BTreeMap<K, usize>>;
+
+impl<K: Ord + Clone + Hash + Debug + Send + Sync + 'static> TreeTable<'_, K> {
     /// Draws the table over the width there is. `row` is called for each row that can be seen, to fill its cells from the left.
     pub fn show(mut self, ui: &mut Ui, row: impl FnMut(&mut TreeRow<'_, '_>)) -> TreeTableResponse<K> {
         std::mem::take(&mut self.over).section(ui, |ui, t, id| self.draw(ui, t, id, row))
@@ -238,67 +286,109 @@ impl<K: Ord + Clone + Send + Sync + 'static> TreeTable<'_, K> {
         Some(out)
     }
 
-    fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id, mut row: impl FnMut(&mut TreeRow<'_, '_>)) -> TreeTableResponse<K> {
-        let known = id.with("known");
-        let key = self.selected.as_ref().and_then(|s| (**s).clone());
-        let chosen = key.as_ref().and_then(|key| find(ui, id, key, 0..self.count, |i| (self.key)(i)));
-        // One that your app chose is shown, wherever it is.
-        let other = chosen.is_some() && ui.data(|d| d.get_temp::<Option<K>>(known)).unwrap_or_default() != key;
-        if other && let Some(mut at) = chosen {
-            while let Some(above) = self.above(at) {
-                let key = (self.key)(above);
-                if let Some(closed) = &mut self.closed {
-                    closed.remove(&key);
-                }
-                at = above;
+    /// The rows that are chosen, given those of the frame before. When that is not all of them, they are looked for everywhere, as they can
+    /// come back anywhere.
+    fn chosen(&self, before: &Rows<K>) -> Rows<K> {
+        let still = |(key, at): (&K, &usize)| *at < self.count && self.select.has(key) && (self.key)(*at) == *key;
+        let missing = self.select.len();
+        if before.len() == missing && before.iter().all(still) {
+            return before.clone();
+        }
+        let rows = (0..self.count).map(|at| ((self.key)(at), at)).filter(|(key, _)| self.select.has(key));
+        Arc::new(rows.take(missing).collect())
+    }
+
+    /// Opens all that these rows are in.
+    fn open(&mut self, rows: &BTreeSet<usize>) {
+        let Some(closed) = self.closed.as_mut().filter(|closed| !closed.is_empty()) else { return };
+        let Some(last) = rows.last() else { return };
+        // From the last one up: a row that is less deep than what was passed is what that is in.
+        let mut passed = 0;
+        for at in (0..=*last).rev() {
+            let depth = (self.depth)(at);
+            if depth < passed {
+                closed.remove(&(self.key)(at));
+                passed = depth;
+            } else if rows.contains(&at) {
+                passed = depth;
+            }
+            if passed == 0 && rows.first().is_some_and(|first| at <= *first) {
+                break;
             }
         }
+    }
+
+    fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id, mut row: impl FnMut(&mut TreeRow<'_, '_>)) -> TreeTableResponse<K> {
+        let known = id.with("known");
+        let before: Rows<K> = ui.data(|d| d.get_temp(known)).unwrap_or_default();
+        let chosen = self.chosen(&before);
+        // Those that your app chose are shown, wherever they are.
+        let other = if Arc::ptr_eq(&before, &chosen) {
+            BTreeSet::new()
+        } else {
+            chosen.iter().filter(|(key, _)| !before.contains_key(key)).map(|(_, at)| *at).collect()
+        };
+        self.open(&other);
 
         let rows = self.open_rows();
         let count = rows.as_ref().map_or(self.count, Vec::len);
         let real = |shown: usize| rows.as_ref().map_or(shown, |rows| rows[shown]);
         let shown = |real: usize| rows.as_ref().map_or(Some(real), |rows| rows.binary_search(&real).ok());
-        let mut selected = chosen.and_then(shown);
-        let mut table = Table::new(self.columns).id(id).empty(std::mem::take(&mut self.empty)).reveal(selected.filter(|_| other));
+        let mut many: BTreeSet<usize> = chosen.values().filter_map(|at| shown(*at)).collect();
+        let mut one = many.first().copied();
+        let mut table = Table::new(self.columns).id(id).empty(std::mem::take(&mut self.empty));
+        table = table.key(|at| (self.key)(real(at))).reveal(other.first().and_then(|at| shown(*at)));
         if let Some(height) = self.height {
             table = table.height(height);
         }
         if let Some(sort) = self.sort.take() {
             table = table.sort(sort);
         }
-        if self.selected.is_some() {
-            table = table.select(&mut selected);
-        }
+        table = match self.select {
+            Select::None => table,
+            Select::One(_) => table.select(&mut one),
+            Select::Many(_) => table.select_many(&mut many),
+        };
         let mut toggled = None;
         let response = table.show(ui, count, |cells| {
             let index = real(cells.index());
-            let open = self.parent(index).then_some(()).and(self.closed.as_ref()).map(|closed| !closed.contains(&(self.key)(index)));
-            let depth = (self.depth)(index);
-            let id = id.with(("arrow", index));
+            let key = (self.key)(index);
+            let open = self.closed.as_ref().filter(|_| self.parent(index)).map(|closed| !closed.contains(&key));
+            let (depth, id) = ((self.depth)(index), id.with(("arrow", key)));
             let mut cells = TreeRow { row: cells, t, index, depth, open, first: true, toggled: false, id };
             row(&mut cells);
             if cells.toggled {
                 toggled = Some(index);
             }
         });
+        if matches!(self.select, Select::One(_)) {
+            many = one.into_iter().collect();
+        }
 
-        let mut to = selected.map(real);
+        // The places that are chosen from here on, once that changes, and the one that the keys went to.
+        let adds = response.selected && ui.input(|i| i.modifiers.command);
+        let mut now: Option<BTreeSet<usize>> = response.selected.then(|| {
+            // Adding a row to the others keeps those inside closed rows, which the table does not know of.
+            let hidden = chosen.values().copied().filter(|at| adds && shown(*at).is_none());
+            many.iter().map(|at| real(*at)).chain(hidden).collect()
+        });
+        let mut stepped = None;
         if let Some(keys) = response.id.filter(|keys| ui.memory(|m| m.has_focus(*keys))) {
             // After the table, which keeps only the other two arrows for itself.
-            let filter = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-            ui.memory_mut(|m| m.set_focus_lock_filter(keys, filter));
+            keep_arrows(ui, keys, true, true);
             let pressed = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
             let (left, right) = (pressed(Key::ArrowLeft), pressed(Key::ArrowRight));
-            if let Some(at) = to.filter(|_| left || right) {
+            if let Some(at) = many.first().filter(|_| (left || right) && many.len() == 1).map(|at| real(*at)) {
                 let key = (self.key)(at);
                 let open = self.parent(at).then(|| self.closed.as_ref().is_none_or(|closed| !closed.contains(&key)));
                 match open {
                     Some(true) if left && self.closed.is_some() => toggled = Some(at),
                     Some(false) if right => toggled = Some(at),
-                    Some(true) if right => to = Some(at + 1),
-                    _ if left => to = self.above(at).or(to),
+                    Some(true) if right => stepped = Some(at + 1),
+                    _ if left => stepped = self.above(at),
                     _ => {}
                 }
+                now = stepped.map(|at| BTreeSet::from([at])).or(now);
             }
         }
         if let Some(at) = toggled {
@@ -308,27 +398,34 @@ impl<K: Ord + Clone + Send + Sync + 'static> TreeTable<'_, K> {
             {
                 closed.insert(key);
                 // A chosen row does not disappear: what it was in is chosen instead.
-                if to.is_some_and(|to| inside.contains(&to)) {
-                    to = Some(at);
+                let mut left = now.clone().unwrap_or_else(|| chosen.values().copied().collect());
+                if left.range(inside.clone()).next().is_some() {
+                    left.retain(|at| !inside.contains(at));
+                    left.insert(at);
+                    now = Some(left);
                 }
             }
             ui.ctx().request_repaint();
         }
 
         let mut out = TreeTableResponse { sorted: response.sorted, selected: false, opened: response.opened.map(|i| (self.key)(real(i))) };
-        let now = to.map(|at| (self.key)(at));
-        let stepped = to != selected.map(real);
-        if let Some(selected) = &mut self.selected
-            && now.is_some()
-            && **selected != now
-        {
-            out.selected = true;
-            **selected = now;
+        let mut seen = chosen;
+        if let Some(now) = now {
+            let mut now: BTreeMap<K, usize> = now.into_iter().map(|at| ((self.key)(at), at)).collect();
+            let mut keys: BTreeSet<K> = now.keys().cloned().collect();
+            if let Select::Many(many) = &self.select
+                && (adds || !(response.selected || stepped.is_some()))
+            {
+                // So does it, and closing a row, with those that are not among the rows now, such as while your app filters them.
+                keys.extend(many.iter().filter(|key| !seen.contains_key(key)).cloned());
+            }
+            out.selected = self.select.set(keys);
+            // What the arrows chose is brought into view like a choice of the app.
+            now.retain(|_, at| stepped != Some(*at));
+            seen = Arc::new(now);
         }
-        // What the arrows chose is brought into view like a choice of the app.
-        let seen = self.selected.as_ref().and_then(|s| (**s).clone()).filter(|_| !stepped && (chosen.is_some() || out.selected));
         ui.data_mut(|d| d.insert_temp(known, seen));
-        if stepped {
+        if stepped.is_some() {
             ui.ctx().request_repaint();
         }
         out

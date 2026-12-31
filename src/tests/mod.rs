@@ -7,7 +7,9 @@ mod graph;
 mod hex_view;
 mod line_chart;
 mod matrix;
+mod menu;
 mod robust;
+mod scroll;
 mod span;
 mod stream;
 mod timeline;
@@ -44,6 +46,12 @@ fn with(theme: Theme) -> Context {
 
 fn button(at: Pos2, pressed: bool) -> Vec<Event> {
     vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]
+}
+
+/// A click with the secondary button, each part in a frame of its own.
+fn secondary(at: Pos2) -> [Vec<Event>; 3] {
+    let part = |pressed| Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+    [vec![Event::PointerMoved(at)], vec![part(true)], vec![part(false)]]
 }
 
 fn key(key: Key, modifiers: Modifiers) -> Vec<Event> {

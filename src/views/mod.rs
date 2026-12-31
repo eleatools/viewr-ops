@@ -85,10 +85,10 @@ impl Overrides {
     fn section<R>(self, ui: &mut Ui, draw: impl FnOnce(&mut Ui, &Arc<Theme>, Id) -> R) -> R {
         let around = theme(ui);
         let Self { style, palette, accent, id } = self;
-        let own = |ui: &Ui| id.unwrap_or_else(|| ui.next_auto_id());
+        let id = id.unwrap_or_else(|| ui.next_auto_id());
         if style.is_none() && palette.is_none() && accent.is_none() {
-            let id = own(ui);
-            return draw(ui, &around, id);
+            // Of its own too, so that what it draws in one frame but not in the next does not rename the components after it.
+            return ui.scope(|ui| draw(ui, &around, id)).inner;
         }
         let change = |mut t: Theme| {
             t.style = style.unwrap_or(t.style);
@@ -99,7 +99,7 @@ impl Overrides {
             }
         };
         theme_scope(ui, change, |ui| {
-            let (t, id) = (theme(ui), own(ui));
+            let t = theme(ui);
             draw(ui, &t, id)
         })
     }

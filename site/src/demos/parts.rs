@@ -52,7 +52,7 @@ pub const PARTS: [Part; 9] = [
         "Time",
         TimelineDemo,
         ["struct.Timeline", "struct.Lane", "struct.Events", "struct.Link"],
-        "Events in lanes, and what led to what. Drag to move, zoom with Ctrl and the wheel, and double-click a mark that stands for several."
+        "Events in lanes, and what led to what. Drag to move, zoom with Ctrl and the wheel, and double-click a mark that stands for several. Right-click an event for its menu."
     ),
     part!(
         "Line chart",
@@ -66,7 +66,7 @@ pub const PARTS: [Part; 9] = [
         "Details",
         StreamDemo,
         ["struct.Stream"],
-        "A live log. It follows the newest line until you scroll away or choose a line."
+        "A live log. It follows the newest line until you scroll away or choose a line. Right-click a line for its menu, and search in the options."
     ),
     part!(
         "Tree table",
@@ -88,6 +88,6 @@ pub const PARTS: [Part; 9] = [
         "Relations",
         GraphDemo,
         ["struct.Graph"],
-        "Nodes and the links between them. Click a node to see what it is linked to, and drag it to put it somewhere else."
+        "Nodes and the links between them. Click a node to see what it is linked to, drag it to put it somewhere else, and right-click it for its menu."
     ),
 ];

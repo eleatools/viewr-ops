@@ -215,3 +215,74 @@ fn a_very_long_line_is_not_laid_out_in_full_under_the_pointer() {
     }
     assert!(shown.len() > 1 && shown.iter().all(|t| t.chars().count() <= 1001), "{:?}", shown.iter().map(String::len).collect::<Vec<_>>());
 }
+
+#[test]
+fn what_a_search_found_is_marked_also_when_it_is_cut_off() {
+    let marked = |text: &str, width: f32| {
+        let ctx = with(Theme::default());
+        let found = |_| text.match_indices("failed").map(|(at, found)| at..at + found.len()).collect();
+        let shapes = frame(&ctx, 0.0, vec![], |ui| {
+            ui.set_max_width(width);
+            _ = Stream::new(1, |_| text).highlight(found).height(ROWS).show(ui);
+        });
+        let line = shapes.iter().find_map(|s| if let Shape::Text(t) = &s.shape { Some(t.galley.clone()) } else { None }).unwrap();
+        let marked = line.job.sections.iter().filter(|part| part.format.background.a() > 0);
+        marked.map(|part| line.job.text[part.byte_range.start.0..part.byte_range.end.0].to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(marked("é\u{202e}ü failed, failed", WIDTH), ["failed", "failed"]);
+    assert_eq!(marked(&("word ".repeat(100) + "failed"), 200.0), ["…"]);
+}
+
+#[test]
+fn only_lines_on_the_screen_are_searched() {
+    let (ctx, searched) = (with(Theme::default()), std::cell::RefCell::new(Vec::new()));
+    let parts = |i| {
+        searched.borrow_mut().push(i);
+        Vec::new()
+    };
+    _ = frame(&ctx, 0.0, vec![], |ui| _ = Stream::new(1_000_000, |_| "line").highlight(parts).height(ROWS).show(ui));
+    let searched = searched.into_inner();
+    assert!(searched.contains(&999_999) && searched.iter().all(|i| *i > 999_900), "{searched:?}");
+}
+
+#[test]
+fn a_line_whose_menu_is_open_is_not_carried_away() {
+    let ctx = with(Theme::default());
+    let (mut time, mut chosen) = (0.0, None);
+    let mut draw = |count: usize, input: Vec<Event>| {
+        time += 0.05;
+        texts(&frame(&ctx, time, input, |ui| {
+            let stream = Stream::new(count, |i| format!("line {i}")).select(&mut chosen);
+            _ = stream.menu(|ui, line| _ = viewr::MenuItem::new(format!("Copy {line}")).show(ui)).height(ROWS).show(ui);
+        }))
+    };
+    draw(100, vec![]);
+    let before = draw(100, vec![]);
+    secondary(pos2(300.0, 60.0)).into_iter().for_each(|input| _ = draw(100, input));
+    draw(150, vec![]);
+    let after = draw(150, vec![]);
+    assert!(after.iter().any(|text| text.starts_with("Copy")), "{after:?}");
+    assert!(before.iter().all(|line| after.contains(line)), "{before:?} {after:?}");
+}
+
+#[test]
+fn stripes_stay_with_their_lines_when_older_ones_are_dropped() {
+    let ctx = with(Theme::default().style(Style::TECHNICAL));
+    let mut time = 0.0;
+    // Which of the lines in view have a stripe, by their text.
+    let mut striped = |first: usize| {
+        time += 1.0;
+        let mut follow = false;
+        let shapes = frame(&ctx, time, vec![], |ui| {
+            _ = Stream::new(6, |i| (first + i).to_string()).dropped(first).follow(&mut follow).height(ROWS).show(ui);
+        });
+        let stripes: Vec<_> = shapes.iter().filter_map(|s| if let Shape::Rect(r) = &s.shape { Some(r.rect) } else { None }).collect();
+        let line = |s: &ClippedShape| match &s.shape {
+            Shape::Text(t) if stripes.iter().any(|r| r.contains(t.visual_bounding_rect().center())) => Some(t.galley.text().to_owned()),
+            _ => None,
+        };
+        shapes.iter().filter_map(line).collect::<Vec<_>>()
+    };
+    assert_eq!(striped(0), ["1", "3", "5"]);
+    assert_eq!(striped(3), ["3", "5", "7"]);
+}

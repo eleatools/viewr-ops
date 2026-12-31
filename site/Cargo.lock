@@ -3373,9 +3373,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewr"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a614794e7539d639fb35bf75ceb70f74706c99450f224c11423718d70ea1c5f"
+checksum = "190d54ada1be8a65ba089321bcb093b3db85dbac3dc3774aa50c4813b8784a13"
 dependencies = [
  "egui",
 ]

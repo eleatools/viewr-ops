@@ -1,7 +1,7 @@
 //! Moving and magnifying the range that views show, and the wheel, fingers and keys that do it.
 
-use super::{Scale, Span};
-use viewr::egui::{EventFilter, Id, Key, Modifiers, PointerButton, Response, Ui};
+use super::{Scale, Span, draw::keep_arrows};
+use viewr::egui::{Id, Key, Modifiers, PointerButton, Response, Ui};
 
 /// The shortest range that zooming goes to. The app can choose a shorter one.
 const SHORTEST: u128 = 10;
@@ -50,7 +50,7 @@ pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, v
     if !view.has_focus() {
         return range;
     }
-    ui.memory_mut(|m| m.set_focus_lock_filter(view.id, EventFilter { horizontal_arrows: true, vertical_arrows, ..Default::default() }));
+    keep_arrows(ui, view.id, true, vertical_arrows);
     let mut range = range;
     ui.input_mut(|i| {
         let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as i32;

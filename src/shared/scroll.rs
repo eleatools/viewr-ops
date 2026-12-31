@@ -1,22 +1,10 @@
 //! Scrolling, counted in rows. egui counts it in points, which are no longer exact some million rows down.
 
-use super::draw::scaled;
-use viewr::{
-    Theme,
-    egui::{Id, Key, Modifiers, Rect, Sense, Ui, lerp, remap_clamp},
-};
-
-/// The width of a bar and of the room it has, and the least length of its handle.
-const BAR: f32 = 6.0;
-const ROOM: f32 = 10.0;
-const SHORTEST: f32 = 24.0;
-/// How strongly the handle shows, at rest and in use.
-const REST: f32 = 0.22;
-const USED: f32 = 0.5;
+use viewr::egui::{Id, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo, lerp, remap_clamp};
 
 /// The room of a bar beside what it scrolls.
-pub(crate) fn room(t: &Theme) -> f32 {
-    scaled(t, ROOM)
+pub(crate) fn room(ui: &Ui) -> f32 {
+    ui.spacing().scroll.allocated_width()
 }
 
 /// What is scrolled: how much there is, and how much of it can be seen, in units that are each this many points long.
@@ -33,17 +21,21 @@ impl Extent {
     }
 }
 
-/// Scrolls with the wheel over `view` and with the bar, which it draws in `bar`, sideways when that is wider than high. Returns whether
-/// the user scrolled. At the ends, the wheel is left to the page.
-pub(crate) fn scroll(ui: &Ui, t: &Theme, id: Id, (view, bar): (Rect, Rect), extent: Extent, at: &mut f64) -> bool {
-    let axis = usize::from(bar.width() <= bar.height());
+/// Which way something scrolls, as the place of that length in a vector.
+pub(crate) const ACROSS: usize = 0;
+pub(crate) const DOWN: usize = 1;
+
+/// Scrolls with the wheel over `view` and with the bar, which it draws in `bar`. Returns whether the user scrolled. At the ends, the wheel
+/// is left to the page.
+pub(crate) fn scroll(ui: &Ui, id: Id, axis: usize, (view, bar): (Rect, Rect), extent: Extent, at: &mut f64) -> bool {
     let furthest = extent.furthest();
     *at = if at.is_finite() { at.clamp(0.0, furthest) } else { 0.0 };
     if furthest <= 0.0 {
         return false;
     }
     let before = *at;
-    if ui.rect_contains_pointer(view.union(bar)) {
+    let over = ui.rect_contains_pointer(view.union(bar));
+    if over {
         ui.input_mut(|i| {
             let by = f64::from(i.smooth_scroll_delta[axis] / extent.unit.max(f32::EPSILON));
             let to = (*at - by).clamp(0.0, furthest);
@@ -54,10 +46,18 @@ pub(crate) fn scroll(ui: &Ui, t: &Theme, id: Id, (view, bar): (Rect, Rect), exte
         });
     }
 
+    let style = &ui.spacing().scroll;
     let (start, length) = (bar.min[axis], bar.size()[axis]);
-    let handle = (length * (extent.seen / extent.all) as f32).max(scaled(t, SHORTEST)).min(length);
+    let handle = (length * (extent.seen / extent.all) as f32).max(style.handle_min_length).min(length);
     let track = (length - handle).max(f32::EPSILON);
-    let r = ui.interact(bar, id.with(("scroll", axis)), Sense::click_and_drag());
+    let across = 1 - axis;
+    // As thick as it gets when it is used, also where it has no room of its own and covers what it scrolls.
+    let mut shape = bar;
+    shape.max[across] -= style.bar_outer_margin;
+    shape.min[across] = shape.max[across] - style.bar_width;
+    // Not for the keyboard, which scrolls in the view itself.
+    let r = ui.interact(bar.union(shape), id.with(("scroll", axis)), Sense::CLICK | Sense::DRAG);
+    r.widget_info(|| WidgetInfo::new(Role::ScrollBar));
     let place = |at: f64| start + track * (at / furthest) as f32;
     if let Some(pointer) = r.interact_pointer_pos() {
         // Held where it was taken, or by its middle when the bar is pressed beside it.
@@ -73,15 +73,26 @@ pub(crate) fn scroll(ui: &Ui, t: &Theme, id: Id, (view, bar): (Rect, Rect), exte
         ui.data_mut(|d| d.remove::<f32>(r.id.with("grab")));
     }
 
-    let thick = scaled(t, BAR);
-    let mut shape = bar;
-    let across = 1 - axis;
-    shape.min[across] = bar.center()[across] - thick / 2.0;
-    shape.max[across] = bar.center()[across] + thick / 2.0;
+    // Drawn like the bars of egui, by the same settings: a floating one is thin until it is used.
+    let used = r.hovered() || r.dragged();
+    let look = if r.dragged() { &ui.visuals().widgets.active } else { ui.style().interact(&r) };
+    let color = if style.foreground_color { look.fg_stroke.color } else { look.bg_fill };
+    let (thick, strong, behind) = if style.floating {
+        let (over, used) = (ui.ctx().animate_bool(r.id.with("over"), over || used), ui.ctx().animate_bool(r.id, used));
+        let between = |dormant: f32, active: f32, interact: f32| lerp(lerp(dormant..=active, over)..=interact, used);
+        (
+            lerp(style.floating_width..=style.bar_width, used),
+            between(style.dormant_handle_opacity, style.active_handle_opacity, style.interact_handle_opacity),
+            between(style.dormant_background_opacity, style.active_background_opacity, style.interact_background_opacity),
+        )
+    } else {
+        (style.bar_width, 1.0, 1.0)
+    };
+    shape.min[across] = shape.max[across] - thick;
+    ui.painter().rect_filled(shape, look.corner_radius, ui.visuals().extreme_bg_color.gamma_multiply(behind));
     shape.min[axis] = place(*at);
     shape.max[axis] = place(*at) + handle;
-    let used = ui.ctx().animate_bool(r.id, r.hovered() || r.dragged());
-    ui.painter().rect_filled(shape, thick / 2.0, t.palette.text.gamma_multiply(lerp(REST..=USED, used)));
+    ui.painter().rect_filled(shape, look.corner_radius, color.gamma_multiply(strong));
     *at != before
 }
 

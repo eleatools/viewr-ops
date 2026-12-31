@@ -3,8 +3,14 @@ use crate::{
     code::{Chain, function, with},
     samples::events::{Event, LANES, MINUTE, Row, START, events, rows},
 };
-use viewr::{Status, Switch, egui::Ui, notify};
+use viewr::{MenuItem, Status, Switch, egui::Ui, notify};
 use viewr_ops::{Lane, Link, Span, Timeline};
+
+const MENU: &str = "|ui, event| {
+            if MenuItem::new(\"Copy\").show(ui).clicked() {
+                ui.ctx().copy_text(events[*event].text.into());
+            }
+        }";
 
 pub struct TimelineDemo {
     events: Vec<Event>,
@@ -14,6 +20,7 @@ pub struct TimelineDemo {
     gaps: bool,
     selects: bool,
     chosen: Option<usize>,
+    menu: bool,
     ranges: bool,
     shown: Option<Span>,
     height: Height,
@@ -31,6 +38,7 @@ impl Default for TimelineDemo {
             gaps: true,
             selects: true,
             chosen: None,
+            menu: true,
             ranges: false,
             shown: None,
             height: Height { on: false, points: 160.0 },
@@ -68,6 +76,11 @@ impl Demo for TimelineDemo {
             true => axis(clock(self.ahead) => clock_code(self.ahead));
             self.ranges => range(&mut self.shown => "shown");
             self.selects => select(&mut self.chosen => "chosen");
+            self.menu => menu(|ui, event| {
+                if MenuItem::new("Copy").show(ui).clicked() {
+                    ui.ctx().copy_text(events[*event].text.into());
+                }
+            } => MENU);
             self.links => links(&links => "&links");
             self.height.on => height(self.height.points);
         );
@@ -104,6 +117,7 @@ impl Demo for TimelineDemo {
         Switch::new(&mut self.selects, "Can choose an event").show(ui);
         Switch::new(&mut self.ranges, "The app keeps the range").show(ui);
         clock_option(ui, &mut self.ahead);
+        Switch::new(&mut self.menu, "A menu on right-click").show(ui);
         self.height.option(ui, 100.0..=400.0);
         self.own.options(ui);
     }
@@ -121,7 +135,7 @@ const LANES_CODE: &str = "    let lanes: Vec<Lane<'_, usize>> = rows
 #[cfg(test)]
 impl TimelineDemo {
     pub fn all() -> Vec<Self> {
-        super::each(7, |on| Self {
+        super::each(8, |on| Self {
             links: on(0),
             gaps: on(1),
             selects: on(2),
@@ -129,6 +143,7 @@ impl TimelineDemo {
             ahead: on(4),
             height: Height { on: on(5), points: 160.0 },
             own: Own::some(on(6)),
+            menu: on(7),
             ..Self::default()
         })
     }

@@ -6,7 +6,7 @@ mod looks;
 
 use eframe::egui;
 use looks::{Looks, noise};
-use viewr::{Card, Page, Split, Status, Theme};
+use viewr::{Card, MenuItem, Page, Split, Status, Theme};
 use viewr_ops::{ActivityBar, Axis, Events, Graph, Lane, Link, Matrix, Span, Stream, Timeline};
 
 const SECOND: i128 = 1_000_000_000;
@@ -57,6 +57,8 @@ struct App {
     event: Option<usize>,
     cell: Option<(usize, usize)>,
     node: Option<usize>,
+    /// The only lane that the list shows.
+    only: Option<usize>,
 }
 
 impl App {
@@ -92,6 +94,7 @@ impl App {
             event,
             cell: None,
             node: None,
+            only: None,
         }
     }
 
@@ -141,6 +144,7 @@ impl App {
             .whole(Span::new(WEEK.0, WEEK.1))
             .range(&mut self.shown)
             .select(&mut self.event)
+            .menu(|ui, event| menu(ui, &events[*event], &mut self.only))
             .links(&self.links)
             .height(ui.available_height())
             .name("What happened")
@@ -149,12 +153,17 @@ impl App {
 
     fn list(&mut self, ui: &mut egui::Ui) {
         let events = &self.events;
-        Stream::new(events.len(), |i| &events[i].text)
-            .at(Axis::clock(), |i| events[i].span.start())
-            .source(|i| LANES[events[i].lane])
-            .status(|i| events[i].status)
+        let only = self.only.map(|lane| &self.rows[lane].numbers);
+        let number = |i: usize| only.map_or(i, |numbers| numbers[i]);
+        let event = |i| &events[number(i)];
+        Stream::new(only.map_or(events.len(), Vec::len), |i| &event(i).text)
+            .key(number)
+            .at(Axis::clock(), |i| event(i).span.start())
+            .source(|i| LANES[event(i).lane])
+            .status(|i| event(i).status)
             .range(self.shown)
             .select(&mut self.event)
+            .menu(|ui, event| menu(ui, &events[*event], &mut self.only))
             .empty("Nothing happened here")
             .height(ui.available_height())
             .name("Events")
@@ -207,6 +216,19 @@ impl App {
     }
 }
 
+/// What can be done with an event, wherever it is shown.
+fn menu(ui: &mut egui::Ui, event: &Event, only: &mut Option<usize>) {
+    if MenuItem::new("Copy").show(ui).clicked() {
+        ui.ctx().copy_text(event.text.clone());
+    }
+    if MenuItem::new(format!("List only {}", LANES[event.lane])).show(ui).clicked() {
+        *only = Some(event.lane);
+    }
+    if only.is_some() && MenuItem::new("List everything").show(ui).clicked() {
+        *only = None;
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         Page::new().show(ui, |ui| {
@@ -224,7 +246,8 @@ impl eframe::App for App {
                 panes.pane(|ui| {
                     Split::columns("below").share(0.62).show(ui, |panes| {
                         panes.pane(|ui| Card::new("What happened").show(ui, |ui| self.timeline(ui)));
-                        panes.pane(|ui| Card::new("Events").show(ui, |ui| self.list(ui)));
+                        let list = self.only.map_or("Events", |lane| LANES[lane]);
+                        panes.pane(|ui| Card::new(list).show(ui, |ui| self.list(ui)));
                     });
                 });
             });

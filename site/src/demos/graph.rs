@@ -3,8 +3,14 @@ use crate::{
     code::{Chain, function, with},
     samples::network::{KINDS, LINKS, NODES},
 };
-use viewr::{Status, Switch, egui::Ui, notify};
+use viewr::{MenuItem, Status, Switch, egui::Ui, notify};
 use viewr_ops::Graph;
+
+const MENU: &str = "|ui, node| {
+            if MenuItem::new(\"Copy\").show(ui).clicked() {
+                ui.ctx().copy_text(NODES[*node].0.into());
+            }
+        }";
 
 #[derive(Clone)]
 pub struct GraphDemo {
@@ -14,6 +20,7 @@ pub struct GraphDemo {
     arrows: bool,
     selects: bool,
     chosen: Option<usize>,
+    menu: bool,
     height: Height,
     own: Own,
 }
@@ -27,6 +34,7 @@ impl Default for GraphDemo {
             arrows: true,
             selects: true,
             chosen: None,
+            menu: true,
             height: Height { on: true, points: 380.0 },
             own: Own::default(),
         }
@@ -44,6 +52,11 @@ impl Demo for GraphDemo {
             self.statuses => link_status(|i| LINKS[i].3 => "|i| LINKS[i].3");
             !self.arrows => arrows(false);
             self.selects => select(&mut self.chosen => "chosen");
+            self.menu => menu(|ui, node| {
+                if MenuItem::new("Copy").show(ui).clicked() {
+                    ui.ctx().copy_text(NODES[*node].0.into());
+                }
+            } => MENU);
             self.height.on => height(self.height.points);
         );
         own!(graph, code, self.own);
@@ -69,6 +82,7 @@ impl Demo for GraphDemo {
         Switch::new(&mut self.statuses, "Statuses of links").show(ui);
         Switch::new(&mut self.arrows, "Arrows").show(ui);
         Switch::new(&mut self.selects, "Can choose a node").show(ui);
+        Switch::new(&mut self.menu, "A menu on right-click").show(ui);
         self.height.option(ui, 200.0..=600.0);
         self.own.options(ui);
     }
@@ -77,7 +91,7 @@ impl Demo for GraphDemo {
 #[cfg(test)]
 impl GraphDemo {
     pub fn all() -> Vec<Self> {
-        super::each(7, |on| Self {
+        super::each(8, |on| Self {
             kinds: on(0),
             texts: on(1),
             statuses: on(2),
@@ -85,6 +99,7 @@ impl GraphDemo {
             selects: on(4),
             height: Height { on: on(5), points: 380.0 },
             own: Own::some(on(6)),
+            menu: on(7),
             ..Self::default()
         })
     }

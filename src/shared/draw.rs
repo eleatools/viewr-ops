@@ -1,14 +1,10 @@
 //! Lengths, text and the marks of a status, drawn alike in every view.
 
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 use viewr::{
-    Status, Theme,
-    egui::{
-        Color32, FontId, Galley, Pos2, Rect, Response, Shape, Stroke, Ui, UiKind, pos2,
-        text::{LayoutJob, TextWrapping},
-        vec2,
-    },
-    tooltip,
+    Density, Highlight, Status, Theme,
+    egui::{Color32, EventFilter, FontId, Galley, Id, Pos2, Rect, Response, RichText, Shape, Stroke, Ui, UiBuilder, UiKind, pos2, vec2},
+    tooltip, visible_text,
 };
 
 /// The thinnest line.
@@ -19,15 +15,6 @@ const SMALL: f32 = 0.85;
 const LONGEST_TEXT: usize = 1000;
 /// The most lines of a text under the pointer.
 const MOST_LINES: usize = 30;
-/// Stands for a character that would draw nothing, or move the text around it.
-const HIDDEN: char = '·';
-
-/// A length made for text of the usual size, beside text of this size.
-pub(crate) fn scaled(t: &Theme, length: f32) -> f32 {
-    /// The size of ordinary text in a theme that sets none.
-    const USUAL: f32 = 13.5;
-    length * t.text_size / USUAL
-}
 
 /// A length that can be drawn with, no longer than any screen.
 pub(crate) fn usable(length: f32) -> Option<f32> {
@@ -53,15 +40,33 @@ pub(crate) fn free_height(ui: &Ui) -> Option<f32> {
     if scrolls { None } else { usable(ui.available_height()) }
 }
 
-/// The line around what has the keyboard.
-pub(crate) fn ring(t: &Theme) -> Stroke {
-    Stroke::new(t.style.focus, t.palette.accent)
+/// The width there is, or this one when there is less.
+pub(crate) fn free_width(ui: &Ui, least: f32) -> f32 {
+    usable(ui.available_width()).unwrap_or(0.0).max(least)
 }
 
-/// Draws that line around a view, when it has the keyboard.
+/// A length beside text of the usual size, given for a comfortable and for a compact theme.
+pub(crate) fn dense(t: &Theme, [comfortable, compact]: [f32; 2]) -> f32 {
+    t.scaled(if t.density == Density::Compact { compact } else { comfortable })
+}
+
+/// A part of a view, outside of which nothing is drawn.
+pub(crate) fn inside(ui: &mut Ui, rect: Rect) -> Ui {
+    let mut inside = ui.new_child(UiBuilder::new().max_rect(rect));
+    inside.shrink_clip_rect(rect);
+    inside
+}
+
+/// Keeps these arrows for a view that has the keyboard, rather than letting them go to the next component.
+pub(crate) fn keep_arrows(ui: &Ui, id: Id, horizontal_arrows: bool, vertical_arrows: bool) {
+    let filter = EventFilter { horizontal_arrows, vertical_arrows, ..Default::default() };
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+}
+
+/// Draws a line around a view that has the keyboard.
 pub(crate) fn focus(ui: &Ui, t: &Theme, view: &Response, rect: Rect) {
     if view.has_focus() {
-        ui.painter().add(t.surface(rect, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, ring(t)));
+        ui.painter().add(t.surface(rect, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, t.ring()));
     }
 }
 
@@ -73,17 +78,6 @@ pub(crate) fn nothing(ui: &Ui, t: &Theme, rect: Rect, text: &str) {
     }
 }
 
-/// Text as it can be shown on one line. A mark stands in for line breaks, and for characters that could hide what outside text says.
-pub(crate) fn plain(text: &str) -> Cow<'_, str> {
-    let text = start(text);
-    if text.contains(hidden) { text.chars().map(|c| if hidden(c) { HIDDEN } else { c }).collect::<String>().into() } else { text.into() }
-}
-
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-
 /// As much of a text as is drawn.
 fn start(text: &str) -> &str {
     text.char_indices().nth(LONGEST_TEXT).map_or(text, |(at, _)| &text[..at])
@@ -93,16 +87,14 @@ fn start(text: &str) -> &str {
 pub(crate) fn tell(ui: &Ui, here: &Response, text: &str) {
     let cut = start(text);
     let mut lines = cut.lines();
-    let shown: Vec<_> = lines.by_ref().take(MOST_LINES).map(|line| plain(&line.replace('\t', "    ")).into_owned()).collect();
+    let shown: Vec<_> = lines.by_ref().take(MOST_LINES).map(|line| visible_text(&line.replace('\t', "    ")).into_owned()).collect();
     let more = cut.len() < text.len() || lines.next().is_some();
     tooltip(ui, here, shown.join("\n") + if more { "…" } else { "" });
 }
 
-/// Text on one line, with an ellipsis when it is wider than this.
+/// Text on one line in this font and colour, as viewr lays it out.
 pub(crate) fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
-    let mut job = LayoutJob::simple_singleline(plain(text).into_owned(), font, color);
-    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
-    ui.painter().layout_job(job)
+    Highlight::new(RichText::new(text).font(font).color(color), []).layout(ui, width)
 }
 
 /// Draws text with the middle of its left edge here. Returns how wide it is.
@@ -156,18 +148,5 @@ pub(crate) fn hatch(ui: &Ui, rect: Rect, color: Color32) {
     }
 }
 
-/// What is behind a row that is chosen, or has the pointer on it.
-pub(crate) fn behind(ui: &Ui, t: &Theme, rect: Rect, chosen: bool, lit: bool) {
-    /// How strongly a row lights up under the pointer.
-    const LIT: f32 = 0.05;
-    let color = if chosen {
-        t.palette.accent.gamma_multiply(t.style.highlight.clamp(0.0, 1.0))
-    } else if lit {
-        t.palette.text.gamma_multiply(LIT * t.style.hover.max(0.0))
-    } else {
-        return;
-    };
-    ui.painter().add(t.surface(rect, t.style.corner.min(ROUNDEST), color, Stroke::NONE));
-}
 /// Small things are rounded no more than this.
 pub(crate) const ROUNDEST: f32 = 4.0;

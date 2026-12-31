@@ -153,7 +153,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dir = root.join("target/shown-code");
         fs::create_dir_all(dir.join("src")).unwrap();
-        let manifest = "[package]\nname = \"shown-code\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nviewr = \"0.2.3\"\nviewr-ops = { path = \"../../..\" }\n";
+        let manifest = "[package]\nname = \"shown-code\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nviewr = \"0.2.4\"\nviewr-ops = { path = \"../../..\" }\n";
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
         let modules: String = all.iter().enumerate().map(|(i, code)| format!("pub mod code_{i} {{\n{code}}}\n")).collect();

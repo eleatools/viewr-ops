@@ -3,7 +3,7 @@
 use super::Overrides;
 use crate::shared::{
     Axis, Ruler, Scale, Span,
-    draw::{HAIRLINE, ring, scaled, tell, usable},
+    draw::{HAIRLINE, dense, free_width, tell, usable},
     grouped, zoom,
 };
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use viewr::{
     },
 };
 
-/// The height of the strip without its axis, and the narrowest it gets.
-const HEIGHT: f32 = 40.0;
+/// The height of the strip without its axis, comfortable and compact, and the narrowest it gets.
+const HEIGHT: [f32; 2] = [40.0, 32.0];
 const NARROWEST: f32 = 60.0;
 /// The space between the strip and the line that shows it has the keyboard.
 const FOCUS_ROOM: f32 = 3.0;
@@ -148,8 +148,8 @@ impl<'a> ActivityBar<'a> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>) -> Response {
         let below = Ruler::height(ui, t);
-        let height = self.height.unwrap_or_else(|| scaled(t, HEIGHT)).max(1.0);
-        let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, NARROWEST));
+        let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(1.0);
+        let width = free_width(ui, t.scaled(NARROWEST));
         let sense = if self.range.is_some() { Sense::click_and_drag() } else { Sense::hover() };
         let (outer, mut r) = ui.allocate_exact_size(vec2(width, height + below), sense);
         // On whole pixels, so that bars of the same width look alike.
@@ -160,7 +160,7 @@ impl<'a> ActivityBar<'a> {
         if let Some(range) = &mut self.range
             && !self.whole.is_empty()
         {
-            let to = choose(ui, &r, scale, **range, scaled(t, GRAB));
+            let to = choose(ui, &r, scale, **range, t.scaled(GRAB));
             if to != **range {
                 **range = to;
                 r.mark_changed();
@@ -180,7 +180,7 @@ impl<'a> ActivityBar<'a> {
         self.bars(ui, t, scale, strip, &columns, band(range, self.whole));
         Ruler::new(ui, t, &self.axis, scale).draw(ui, t, strip.bottom());
         if r.has_focus() {
-            ui.painter().add(t.surface(strip.expand(FOCUS_ROOM), t.style.corner, Color32::TRANSPARENT, ring(t)));
+            ui.painter().add(t.surface(strip.expand(FOCUS_ROOM), t.style.corner, Color32::TRANSPARENT, t.ring()));
         }
         if let Some(at) = r.hover_pos().filter(|at| strip.contains(*at) && !r.dragged())
             && let Some(column) = columns.get(((at.x - strip.left()) / strip.width() * columns.len() as f32) as usize)

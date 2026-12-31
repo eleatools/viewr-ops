@@ -5,7 +5,11 @@ mod layout;
 use super::{Overrides, ViewResponse};
 use crate::shared::{
     DataColors, choose,
-    draw::{self, HAIRLINE, STATUSES, one_line, row_height, scaled, severity, small_font, status_mark, tell, text_at, usable},
+    draw::{
+        self, HAIRLINE, STATUSES, dense, free_width, inside, keep_arrows, one_line, row_height, severity, small_font, status_mark, tell,
+        text_at, usable,
+    },
+    menu::{Items, asked, menu},
     zoom,
 };
 use layout::Places;
@@ -16,13 +20,12 @@ use std::{
 use viewr::{
     Status, Theme,
     egui::{
-        Color32, CursorIcon, EventFilter, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, Vec2,
-        WidgetInfo, pos2, vec2,
+        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
     },
 };
 
-/// The height without anything that says otherwise, and the least.
-const HEIGHT: f32 = 320.0;
+/// The height without anything that says otherwise, comfortable and compact, and the least.
+const HEIGHT: [f32; 2] = [320.0, 256.0];
 const LEAST: f32 = 60.0;
 /// The size of a node from its middle to its edge, how much that changes with the zoom, and how near the pointer must be.
 const NODE: f32 = 8.0;
@@ -91,6 +94,7 @@ pub struct Graph<'a, K = usize> {
     kinds: &'a [&'a str],
     kind: Of<'a, usize>,
     selected: Option<&'a mut Option<K>>,
+    menu: Option<Items<'a, K>>,
     height: Option<f32>,
     empty: String,
     name: String,
@@ -115,6 +119,7 @@ impl<'a> Graph<'a> {
             kinds: &[],
             kind: None,
             selected: None,
+            menu: None,
             height: None,
             empty: String::new(),
             name: String::new(),
@@ -125,7 +130,7 @@ impl<'a> Graph<'a> {
 
 impl<'a, K> Graph<'a, K> {
     /// The key your app knows a node by, given its index. With it, nodes stay in place when others come and go. Call this before
-    /// [`select`](Self::select).
+    /// [`select`](Self::select) and [`menu`](Self::menu).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> Graph<'a, L> {
         let Self { count, node, links, link, link_text, link_status, arrows, status, kinds, kind, height, empty, name, over, .. } = self;
         let key = Box::new(key);
@@ -142,6 +147,7 @@ impl<'a, K> Graph<'a, K> {
             kinds,
             kind,
             selected: None,
+            menu: None,
             height,
             empty,
             name,
@@ -182,6 +188,11 @@ impl<'a, K> Graph<'a, K> {
     /// Lets the user choose a node. Your app keeps its key.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
         self.selected = Some(selected);
+        self
+    }
+    /// A menu that opens when a node is clicked with the secondary button, which chooses it too. `items` is given its key.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &K) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// The height in points.
@@ -244,9 +255,9 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let mut out = ViewResponse { selected: false, opened: None };
-        let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, LEAST));
-        let height = self.height.unwrap_or_else(|| scaled(t, HEIGHT)).max(scaled(t, LEAST));
-        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &small_font(t)) + scaled(t, BELOW) };
+        let width = free_width(ui, t.scaled(LEAST));
+        let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(t.scaled(LEAST));
+        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &small_font(t)) + t.scaled(BELOW) };
         let (_, outer) = ui.allocate_space(vec2(width, height));
         let view = outer.with_min_y(outer.top() + legend);
         let r = ui.interact(view, id, Sense::click_and_drag());
@@ -264,14 +275,11 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
         let camera_id = id.with("camera");
         let own: Option<Camera> = ui.data(|d| d.get_temp(camera_id)).unwrap_or_default();
-        let fit = Camera::on(places.bounds(), view, scaled(t, EDGES));
+        let fit = Camera::on(places.bounds(), view, t.scaled(EDGES));
         let mut camera = own;
-        let size = |camera: Camera| scaled(t, NODE) * camera.zoom.clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
-        let count = self.count;
+        let size = |camera: Camera| t.scaled(NODE) * camera.zoom.clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
         let near = |places: &Places<K>, camera: Camera, at: Pos2| {
-            let far = |i: &usize| camera.place(places.at[*i], view).distance(at);
-            let nearest = (0..count).min_by(|a, b| far(a).total_cmp(&far(b)));
-            nearest.filter(|i| far(i) <= size(camera) + scaled(t, REACH))
+            nearest(places.at.iter().map(|place| camera.place(*place, view)), at, size(camera) + t.scaled(REACH))
         };
 
         // Dragging a node, or everything.
@@ -309,8 +317,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         let known: Option<K> = ui.data(|d| d.get_temp(id.with("known"))).unwrap_or_default();
         let mut show = chosen.map(|i| &keys[i]) != known.as_ref();
         if r.has_focus() {
-            let filter = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-            ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+            keep_arrows(ui, id, true, true);
             let (steps, zoomed, home, enter) = ui.input_mut(|i| {
                 let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key);
                 let directions =
@@ -355,9 +362,17 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 }
             }
         }
+        let menu_at = asked(&r, &self.menu).and_then(|at| near(&places, camera.unwrap_or(fit), at));
+        if menu_at.is_some() {
+            r.request_focus();
+            if self.selected.is_some() {
+                chosen = menu_at;
+                out.selected |= choose(menu_at.map(|i| keys[i].clone()), &mut self.selected);
+            }
+        }
         // What was chosen by the app or the keys is brought into view.
         if let (Some(i), Some(now), true) = (chosen, camera, show)
-            && !view.shrink(scaled(t, EDGES).min(view.size().min_elem() / 4.0)).contains(now.place(places.at[i], view))
+            && !view.shrink(t.scaled(EDGES).min(view.size().min_elem() / 4.0)).contains(now.place(places.at[i], view))
         {
             camera = Some(Camera { middle: places.at[i], ..now });
         }
@@ -381,13 +396,9 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         drop(places);
 
         let pointer = r.hover_pos().filter(|_| !r.dragged());
-        let hovered = pointer.and_then(|pointer| {
-            let far = |i: &usize| at[*i].distance(pointer);
-            (0..self.count).min_by(|a, b| far(a).total_cmp(&far(b))).filter(|i| far(i) <= size(camera) + scaled(t, REACH))
-        });
+        let hovered = pointer.and_then(|pointer| nearest(at.iter().copied(), pointer, size(camera) + t.scaled(REACH)));
         let linked = {
-            let mut inside = ui.new_child(UiBuilder::new().max_rect(view));
-            inside.shrink_clip_rect(view);
+            let inside = inside(ui, view);
             // What the chosen node, or the one under the pointer, has to do with.
             let about = hovered.or(chosen);
             let mut near = vec![about.is_none(); self.count];
@@ -422,6 +433,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             let arrow = if self.arrows { "→" } else { "–" };
             tell(ui, &here, &format!("{} {arrow} {}\n{}", (self.node)(from), (self.node)(to), text(i)));
         }
+        menu(ui, &r, menu_at.map(|i| keys[i].clone()), |key| keys.contains(key), &mut self.menu);
         out
     }
 
@@ -438,7 +450,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         pointer: Option<Pos2>,
     ) -> Option<usize> {
         let (p, seen, painter) = (&t.palette, ui.clip_rect(), ui.painter());
-        let mut nearest = (scaled(t, REACH), None);
+        let mut nearest = (t.scaled(REACH), None);
         let own = |(a, b): (usize, usize)| about.is_some_and(|about| a == about || b == about);
         let status = |i: usize| self.link_status.as_ref().and_then(|status| status(i));
         let mut order: Vec<_> = links.iter().map(|(i, link)| (own(*link), severity(status(*i)), *i, *link)).collect();
@@ -459,7 +471,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 }
             };
             if a == b {
-                let size = scaled(t, LOOP);
+                let size = t.scaled(LOOP);
                 let middle = from - vec2(0.0, node + size * 0.6);
                 painter.circle_stroke(middle, size, stroke);
                 pointer.into_iter().for_each(|pointer| reach((pointer.distance(middle) - size).abs()));
@@ -468,7 +480,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             pointer.into_iter().for_each(|pointer| reach(pointer.distance(nearest_on(from, to, pointer))));
             let along = (to - from).normalized();
             let tip = to - along * (node + HAIRLINE);
-            let head = scaled(t, HEAD);
+            let head = t.scaled(HEAD);
             if self.arrows && from.distance(to) > 2.0 * node + head {
                 let (back, side) = (tip - along * head, along.rot90() * head * 0.45);
                 painter.line_segment([from, back], stroke);
@@ -514,7 +526,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         // On top of all nodes, the most serious last, so that none is hidden by one that matters less.
         serious.sort_by_key(|(severity, ..)| *severity);
         for (severity, c, color) in serious {
-            let r = scaled(t, STATUS);
+            let r = t.scaled(STATUS);
             ui.painter().add(status_mark(STATUSES[severity], c, r + CHOSEN, p.panel));
             ui.painter().add(status_mark(STATUSES[severity], c, r, color));
         }
@@ -528,8 +540,8 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         shown.sort_by_key(|i| (chosen != Some(*i) && hovered != Some(*i), !near[*i], std::cmp::Reverse(degree[*i]), *i));
         for i in shown.into_iter().take(MOST_NAMES) {
             let color = if near[i] { p.text } else { p.muted.gamma_multiply(0.6) };
-            let name = one_line(ui, &(self.node)(i), small.clone(), color, scaled(t, NAME));
-            let top = at[i] + vec2(-name.size().x / 2.0, size + scaled(t, BELOW));
+            let name = one_line(ui, &(self.node)(i), small.clone(), color, t.scaled(NAME));
+            let top = at[i] + vec2(-name.size().x / 2.0, size + t.scaled(BELOW));
             let rect = Rect::from_min_size(top, name.size());
             let own = chosen == Some(i) || hovered == Some(i);
             if own || !taken.iter().any(|other| other.intersects(rect)) {
@@ -544,17 +556,23 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
     fn legend(&self, ui: &Ui, t: &Theme, outer: Rect) {
         let (small, colors) = (small_font(t), DataColors::new(t));
         let (mut left, middle) = (outer.left(), outer.top() + row_height(ui, &small) / 2.0);
-        let mark = scaled(t, NODE) * 0.6;
+        let mark = t.scaled(NODE) * 0.6;
         for (i, kind) in self.kinds.iter().enumerate() {
             let room = outer.right() - left - 2.0 * mark;
             if room < 4.0 * mark {
                 break;
             }
             ui.painter().add(shape(i, pos2(left + mark, middle), mark, colors.series(i)));
-            left += 2.0 * mark + scaled(t, BELOW) * 2.0;
-            left += text_at(ui, pos2(left, middle), kind, small.clone(), t.palette.muted, room) + scaled(t, BETWEEN);
+            left += 2.0 * mark + t.scaled(BELOW) * 2.0;
+            left += text_at(ui, pos2(left, middle), kind, small.clone(), t.palette.muted, room) + t.scaled(BETWEEN);
         }
     }
+}
+
+/// The place in the list of the nearest of these points, when it is within reach.
+fn nearest(points: impl Iterator<Item = Pos2>, to: Pos2, reach: f32) -> Option<usize> {
+    let far = points.map(|at| at.distance(to)).enumerate();
+    far.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, far)| *far <= reach).map(|(i, _)| i)
 }
 
 /// The nearest point of a line between two others.

@@ -15,6 +15,8 @@ pub struct TreeTableDemo {
     processes: Vec<Process>,
     selects: bool,
     chosen: Option<u32>,
+    several: bool,
+    many: BTreeSet<u32>,
     closes: bool,
     closed: BTreeSet<u32>,
     sorts: bool,
@@ -29,6 +31,8 @@ impl Default for TreeTableDemo {
             processes: processes(),
             selects: true,
             chosen: Some(431),
+            several: false,
+            many: [431].into(),
             closes: true,
             closed: BTreeSet::new(),
             sorts: true,
@@ -58,7 +62,8 @@ impl Demo for TreeTableDemo {
         let mut code = Chain::new("TreeTable::new(&columns, processes.len(), |i| processes[i].depth)");
         code.call("key", &["|i| processes[i].id".into()]);
         with!(table, code;
-            self.selects => select(&mut self.chosen => "chosen");
+            self.selects && !self.several => select(&mut self.chosen => "chosen");
+            self.selects && self.several => select_many(&mut self.many => "chosen");
             self.closes => closed(&mut self.closed => "closed");
             self.sorts => sort(&mut self.sort => "sort");
             self.height.on => height(self.height.points);
@@ -82,6 +87,9 @@ impl Demo for TreeTableDemo {
     fn options(&mut self, ui: &mut Ui) {
         Switch::new(&mut self.closes, "Can close rows").show(ui);
         Switch::new(&mut self.selects, "Can choose a row").show(ui);
+        if self.selects {
+            Switch::new(&mut self.several, "Or several").show(ui);
+        }
         Switch::new(&mut self.sorts, "Sorts by its headings").show(ui);
         self.height.option(ui, 120.0..=500.0);
         self.own.options(ui);
@@ -103,7 +111,7 @@ impl TreeTableDemo {
         }
         let mut parameters = vec!["ui: &mut egui::Ui", if self.sorts { "processes: &mut Vec<Process>" } else { "processes: &[Process]" }];
         if self.selects {
-            parameters.push("chosen: &mut Option<u32>");
+            parameters.push(if self.several { "chosen: &mut BTreeSet<u32>" } else { "chosen: &mut Option<u32>" });
         }
         if self.closes {
             parameters.push("closed: &mut BTreeSet<u32>");
@@ -113,17 +121,18 @@ impl TreeTableDemo {
         }
         let items = if self.sorts { samples!("processes", "sort") } else { samples!("processes") };
         let code = function(&items, "draw", &parameters, &body);
-        if self.closes { format!("use std::collections::BTreeSet;\n{code}") } else { code }
+        if self.closes || (self.selects && self.several) { format!("use std::collections::BTreeSet;\n{code}") } else { code }
     }
 
     #[cfg(test)]
     pub fn all() -> Vec<Self> {
-        super::each(5, |on| Self {
+        super::each(6, |on| Self {
             closes: on(0),
             selects: on(1),
             sorts: on(2),
             height: Height { on: on(3), points: 260.0 },
             own: Own::some(on(4)),
+            several: on(5),
             ..Self::default()
         })
     }

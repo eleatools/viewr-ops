@@ -1,6 +1,7 @@
 //! Data as it comes: empty, enormous, or not numbers at all, with the pointer moving over it.
 
 use super::*;
+use viewr::{Density, egui::style::ScrollStyle};
 
 #[test]
 fn no_data_stops_the_activity_bar() {
@@ -34,8 +35,16 @@ fn no_data_stops_the_activity_bar() {
 const PLACES: [i128; 9] = [i128::MIN, i128::MIN + 1, -1, 0, 0, 1, u64::MAX as i128, i128::MAX - 1, i128::MAX];
 const AMOUNTS: [f64; 9] = [0.0, -5.0, 1.0, f64::MIN_POSITIVE, f64::MAX, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MIN];
 /// What someone could write to upset a view.
-const NAMES: [&str; 5] =
-    ["", "a\nb\u{202e}c", "ÿ\u{301}🦀", "\0\0", "wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide"];
+const NAMES: [&str; 8] = [
+    "",
+    "a\nb\u{202e}c",
+    "ÿ\u{301}🦀",
+    "\0\0",
+    "wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide wide",
+    "مرحبا بالعالم 123 שלום abc",
+    "\u{200f}\u{2066}\u{feff}\u{e0041}\u{301}\u{301}",
+    "\t\r\n\u{2028}\u{ffff}",
+];
 
 /// What the app of every view keeps.
 #[derive(Default)]
@@ -44,7 +53,9 @@ struct Kept {
     event: Option<usize>,
     moment: Option<i128>,
     line: Option<usize>,
+    dropped: usize,
     row: Option<usize>,
+    rows: std::collections::BTreeSet<usize>,
     closed: std::collections::BTreeSet<usize>,
     bytes: Option<Span>,
     cell: Option<(usize, usize)>,
@@ -58,6 +69,7 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
     let (n, name) = (PLACES.len(), |i: usize| NAMES[i % NAMES.len()]);
     let place = |i: usize| PLACES[(i * n / count.max(1)).min(n - 1)];
     let status = |i: usize| [None, Some(viewr::Status::Warn), Some(viewr::Status::Error), Some(viewr::Status::Ok)][i % 4];
+    let items = |ui: &mut Ui, key: &usize| _ = viewr::MenuItem::new(key.to_string()).show(ui);
     /// Sets the height, when there is one.
     macro_rules! sized {
         ($view:expr) => {{
@@ -81,7 +93,13 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
                 Lane::new(name(4), &events).key(|i| i + count).label(name),
             ];
             let links: Vec<_> = (0..20).map(|i| Link::new((i % 3, i * 3), (i % 2, i * 7))).collect();
-            _ = sized!(Timeline::new(&lanes)).axis(axis()).links(&links).range(&mut kept.range).select(&mut kept.event).show(ui);
+            _ = sized!(Timeline::new(&lanes))
+                .axis(axis())
+                .links(&links)
+                .range(&mut kept.range)
+                .select(&mut kept.event)
+                .menu(items)
+                .show(ui);
         }
         2 => {
             let extremes = Extremes::new(count / 2, |i| AMOUNTS[i % n]);
@@ -91,17 +109,24 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             _ = sized!(LineChart::new(&lines)).axis(axis()).thresholds(&limits).range(&mut kept.range).select(&mut kept.moment).show(ui);
         }
         3 => {
-            let stream = Stream::new(count, name).at(axis(), place).source(name).status(status).range(kept.range);
-            _ = sized!(stream).select(&mut kept.line).show(ui);
+            let stream = Stream::new(count, name).at(axis(), place).source(name).status(status).range(kept.range).dropped(kept.dropped);
+            // Parts that are not in the text, are inside a character, or are the wrong way round.
+            #[expect(clippy::reversed_empty_ranges)]
+            let parts = |i: usize| vec![i % 5..i % 7, 1..2, 3..usize::MAX, usize::MAX..usize::MAX, 4..1, 0..0];
+            _ = sized!(stream).select(&mut kept.line).highlight(parts).menu(items).show(ui);
         }
         4 => {
             let columns = [viewr::Column::new(name(1)), viewr::Column::new(name(4)).right()];
             // Depths that jump, and start anywhere.
             let tree = TreeTable::new(&columns, count, |i| [3, 0, 7, 1, usize::MAX, 2][i % 6]);
-            _ = sized!(tree).select(&mut kept.row).closed(&mut kept.closed).show(ui, |row| {
+            let tree = sized!(tree);
+            let tree = if count.is_multiple_of(2) { tree.select(&mut kept.row) } else { tree.select_many(&mut kept.rows) };
+            _ = tree.closed(&mut kept.closed).show(ui, |row| {
                 row.text(name(row.index()));
                 row.cell(|ui| ui.label(name(4)));
                 row.text("one more than there are columns");
+                let index = row.index();
+                row.menu(|ui| items(ui, &index));
             });
         }
         5 => {
@@ -117,7 +142,7 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
         _ => {
             let nodes = count.min(60);
             let graph = Graph::new(nodes, name).links(count.min(100), |i| (i % 7, i * 3)).kinds(&NAMES, |i| i * 5).status(status);
-            _ = sized!(graph).link_text(name).link_status(status).select(&mut kept.node).show(ui);
+            _ = sized!(graph).link_text(name).link_status(status).select(&mut kept.node).menu(items).show(ui);
         }
     }
 }
@@ -139,6 +164,7 @@ fn input() -> Vec<Vec<Event>> {
     let mut out = vec![vec![]];
     for at in [pos2(300.0, 60.0), pos2(5.0, 5.0), pos2(995.0, 90.0), pos2(500.0, 200.0)] {
         out.extend([vec![Event::PointerMoved(at)], button(at, true), button(at, false), button(at, true), button(at, false)]);
+        out.extend(secondary(at));
         out.extend([button(at, true), vec![Event::PointerMoved(at + vec2(90.0, 400.0))], button(at + vec2(90.0, 400.0), false)]);
         out.extend([vec![Event::PointerMoved(at)], vec![Event::Zoom(3.0)], vec![Event::Zoom(0.1)], vec![Event::Copy]]);
         for by in [1e9, -1e9] {
@@ -193,7 +219,9 @@ fn what_is_chosen_need_not_be_there() {
             event: Some(far),
             moment: Some(i128::MAX),
             line: Some(far),
+            dropped: 7,
             row: Some(far),
+            rows: [far, 1].into(),
             closed: [far, 0, 2].into(),
             bytes: Some(Span::new(i128::MIN, i128::MAX)),
             cell: Some((far, far)),
@@ -250,6 +278,197 @@ fn every_style_and_palette_draws() {
             }
         }
     }
+}
+
+#[test]
+fn every_view_takes_less_room_in_a_compact_theme() {
+    for view in 0..VIEWS {
+        let height = |density| {
+            let ctx = with(Theme::default().density(density));
+            let mut height = 0.0;
+            for time in 0..2 {
+                frame(&ctx, f64::from(time), vec![], |ui| {
+                    // Where the height has no end, a view takes what it needs.
+                    viewr::egui::ScrollArea::vertical().show(ui, |ui| {
+                        let top = ui.cursor().top();
+                        draw(ui, view, 9, None, &Axis::elapsed, &mut Kept::default());
+                        height = ui.cursor().top() - top;
+                    });
+                });
+            }
+            height
+        };
+        let (comfortable, compact) = (height(Density::Comfortable), height(Density::Compact));
+        assert!(compact < comfortable - 5.0, "view {view}: {compact} {comfortable}");
+    }
+}
+
+#[test]
+fn what_a_view_draws_does_not_rename_what_comes_after_it() {
+    for view in 0..VIEWS {
+        let ctx = with(Theme::default());
+        // In view, and scrolled out of it, where most of it is not drawn.
+        let after = [0.0, -5000.0].map(|top| {
+            let mut after = None;
+            frame(&ctx, 0.0, vec![], |ui| {
+                let place = Rect::from_min_size(pos2(0.0, top), vec2(WIDTH, HEIGHT));
+                let mut ui = ui.new_child(viewr::egui::UiBuilder::new().scope_id(viewr::egui::Id::unique("page")).max_rect(place));
+                draw(&mut ui, view, 50, Some(100.0), &Axis::clock, &mut Kept::default());
+                after = Some(ui.next_auto_id());
+            });
+            after
+        });
+        assert_eq!(after[0], after[1], "view {view}");
+    }
+}
+
+#[test]
+fn scroll_bars_follow_the_settings_of_the_theme() {
+    let ctx = with(Theme::default());
+    let bar = |width: f32| {
+        ctx.all_styles_mut(|style| {
+            style.spacing.scroll = viewr::egui::style::ScrollStyle { bar_width: width, ..viewr::egui::style::ScrollStyle::solid() };
+        });
+        let shapes = frame(&ctx, f64::from(width), vec![], |ui| _ = HexView::new(100_000, |i| i as u8).height(200.0).show(ui));
+        any_rect(&shapes, |r| r.rect.width() == width && r.rect.height() == 200.0)
+    };
+    assert!(bar(7.0) && bar(19.0));
+}
+
+/// Numbers that look random, and are the same in every run.
+struct Dice(u64);
+
+impl Dice {
+    /// A number below this one.
+    fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % end
+    }
+    fn of<T: Clone>(&mut self, these: &[T]) -> T {
+        these[self.below(these.len())].clone()
+    }
+    fn place(&mut self) -> Pos2 {
+        pos2(self.below(1040) as f32 - 20.0, self.below(440) as f32 - 20.0)
+    }
+
+    /// What a hasty user does in a frame.
+    fn events(&mut self, at: &mut Pos2) -> Vec<Event> {
+        const KEYS: [Key; 15] = [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::PageDown,
+            Key::PageUp,
+            Key::Home,
+            Key::End,
+            Key::Plus,
+            Key::Equals,
+            Key::Minus,
+            Key::Enter,
+            Key::Tab,
+            Key::Escape,
+            Key::A,
+        ];
+        let modifiers = self.of(&[Modifiers::NONE, Modifiers::NONE, Modifiers::SHIFT, Modifiers::COMMAND, Modifiers::ALT]);
+        let mut out = vec![Event::ModifiersChanged(modifiers)];
+        for _ in 0..self.below(4) {
+            match self.below(12) {
+                0..=2 => {
+                    *at = self.place();
+                    out.push(Event::PointerMoved(*at));
+                }
+                3 => {
+                    *at += vec2(self.below(9) as f32 - 4.0, self.below(9) as f32 - 4.0);
+                    out.push(Event::PointerMoved(*at));
+                }
+                4..=6 => {
+                    let button =
+                        self.of(&[PointerButton::Primary, PointerButton::Primary, PointerButton::Secondary, PointerButton::Middle]);
+                    out.push(Event::PointerButton { pos: *at, button, pressed: self.below(2) == 0, modifiers });
+                }
+                7 => out.extend(wheel(self.of(&[-1e9, -300.0, -7.0, 0.3, 40.0, 1e9]))),
+                8 => out.push(Event::Zoom(self.of(&[0.0, 0.01, 0.8, 1.3, 50.0, f32::INFINITY]))),
+                9 => out.push(self.of(&[Event::Copy, Event::PointerGone, Event::WindowFocused(false), Event::WindowFocused(true)])),
+                _ => out.extend(key(self.of(&KEYS), modifiers)),
+            }
+        }
+        out
+    }
+}
+
+/// Draws a view over and over while the user, the app and the theme do anything at any time.
+fn shake(view: usize, seed: u64, frames: usize) {
+    let (mut dice, ctx, mut kept, mut at) = (Dice(seed * 2_654_435_761 + 1), with(Theme::default()), Kept::default(), Pos2::ZERO);
+    let (mut count, mut height, mut width, mut enabled) = (100, None, None, true);
+    let mut bars = ScrollStyle::floating();
+    let ends = [i128::MIN, i128::MIN + 1, -1, 0, 1, 1 << 64, i128::MAX - 1, i128::MAX];
+    let sizes = [None, None, Some(0.0), Some(3.0), Some(80.0), Some(333.3), Some(f32::NAN), Some(-4.0)];
+    for step in 0..frames {
+        match dice.below(40) {
+            0 => {
+                let theme =
+                    Theme::new(dice.of(&Style::ALL), dice.of(&Palette::ALL)).density(dice.of(&[Density::Comfortable, Density::Compact]));
+                install(&ctx, theme.text_size(dice.of(&[1.0, 9.0, 14.0, 40.0])));
+            }
+            1 | 2 => count = dice.of(&[0, 1, 2, 7, 60, 61, 1000]),
+            3 => height = dice.of(&sizes),
+            4 => width = dice.of(&sizes[..6]),
+            5 => kept.range = (dice.below(2) == 0).then(|| Span::new(dice.of(&ends), dice.of(&ends))),
+            6 => {
+                let one = dice.of(&[None, Some(0), Some(3), Some(59), Some(usize::MAX)]);
+                (kept.event, kept.line, kept.row, kept.node, kept.cell) = (one, one, one, one, one.map(|i| (i, i)));
+                (kept.moment, kept.bytes) = (one.map(|i| i as i128), Some(Span::new(dice.of(&ends), dice.of(&ends))));
+                kept.rows.extend(one);
+            }
+            7 => _ = kept.closed.insert(dice.below(70)),
+            8 => kept.closed.clear(),
+            9 => kept.dropped = dice.of(&[0, 1, 60, 1 << 40]),
+            10 => enabled = dice.below(4) > 0,
+            11 => bars = dice.of(&[ScrollStyle::floating(), ScrollStyle::thin(), ScrollStyle::solid()]),
+            _ => {}
+        }
+        let (axis, events) = (dice.of(&[Axis::clock as fn() -> Axis<'static>, Axis::elapsed, Axis::addresses]), dice.events(&mut at));
+        let what = format!("view {view}, seed {seed}, step {step}: {count} {height:?} {width:?} {events:?}");
+        let run = || {
+            let shapes = frame(&ctx, step as f64 * 0.04, events, |ui| {
+                if let Some(width) = width {
+                    ui.set_max_width(width);
+                }
+                if !enabled {
+                    ui.disable();
+                }
+                ui.spacing_mut().scroll = bars;
+                draw(ui, view, count, height, &axis, &mut kept);
+            });
+            check(&shapes, &what);
+            // egui writes over what has the id of something else.
+            assert!(!texts(&shapes).iter().any(|text| text.contains("use of") && text.contains("ID")), "{what}");
+            ctx.tessellate(shapes, 1.0);
+        };
+        if let Err(why) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+            eprintln!("{what}");
+            std::panic::resume_unwind(why);
+        }
+    }
+}
+
+#[test]
+fn nothing_that_happens_at_random_upsets_a_view() {
+    (0..VIEWS).for_each(|view| shake(view, 1, 1500));
+}
+
+/// The same for longer. Run it with `cargo test -- --ignored at_length`.
+#[test]
+#[ignore = "it takes minutes"]
+fn nothing_that_happens_at_random_upsets_a_view_at_length() {
+    std::thread::scope(|scope| {
+        for view in 0..VIEWS {
+            scope.spawn(move || (2..12).for_each(|seed| shake(view, seed, 10_000)));
+        }
+    });
 }
 
 /// How long a frame takes with a million bars. Run it with `cargo test --release -- --ignored --nocapture`.

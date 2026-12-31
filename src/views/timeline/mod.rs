@@ -8,9 +8,11 @@ use super::Overrides;
 use crate::shared::{
     Axis, Ruler, Scale, Span, choose,
     draw::{
-        self, HAIRLINE, ROUNDEST, STATUSES, free_height, hatch, one_line, row_height, scaled, small_font, status_mark, tell, text_at,
-        usable,
+        self, HAIRLINE, ROUNDEST, STATUSES, dense, free_height, free_width, hatch, inside, one_line, row_height, small_font, status_mark,
+        tell, text_at, usable,
     },
+    find,
+    menu::{Items, asked, menu},
     scroll::{self, Extent},
     zoom::{self, Shown},
 };
@@ -19,15 +21,15 @@ use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo,
+        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, WidgetInfo,
         epaint::CubicBezierShape, pos2, vec2,
     },
 };
 
-/// The height of a row and of what is on it, and the room above and below the rows of a lane.
-const ROW: f32 = 22.0;
-const BAR: f32 = 15.0;
-const LANE: f32 = 5.0;
+/// The height of a row and of what is on it, and the room above and below the rows of a lane, comfortable and compact.
+const ROW: [f32; 2] = [22.0, 18.0];
+const BAR: [f32; 2] = [15.0, 13.0];
+const LANE: [f32; 2] = [5.0, 3.0];
 /// The most of the width that the names of the lanes take, and the space beside them.
 const NAMES: f32 = 0.3;
 const BESIDE: f32 = 10.0;
@@ -176,6 +178,7 @@ pub struct Timeline<'a, K = usize> {
     whole: Option<Span>,
     range: Option<&'a mut Option<Span>>,
     selected: Option<&'a mut Option<K>>,
+    menu: Option<Items<'a, K>>,
     links: &'a [Link],
     side: Option<f32>,
     height: Option<f32>,
@@ -204,6 +207,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             whole: None,
             range: None,
             selected: None,
+            menu: None,
             links: &[],
             side: None,
             height: None,
@@ -230,6 +234,12 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
     /// Lets the user choose an event. Your app keeps its key. The range moves to one that your app chooses.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
         self.selected = Some(selected);
+        self
+    }
+    /// A menu that opens when an event is clicked with the secondary button, which chooses it too. `items` is given its key. On a mark that
+    /// stands for several, that is the most serious one.
+    pub fn menu(mut self, items: impl FnMut(&mut Ui, &K) + 'a) -> Self {
+        self.menu = Some(Box::new(items));
         self
     }
     /// Arrows between events.
@@ -267,7 +277,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> TimelineResponse<K> {
         let mut out = TimelineResponse { moved: false, selected: false, opened: None };
         let (p, small) = (&t.palette, small_font(t));
-        let (row, pad) = (scaled(t, ROW).max(row_height(ui, &small) + 2.0), scaled(t, LANE));
+        let (row, pad) = (dense(t, ROW).max(row_height(ui, &small) + 2.0), dense(t, LANE));
         // Where each lane starts, and where the last one ends.
         let mut tops = vec![0.0_f32];
         for lane in self.lanes {
@@ -277,13 +287,13 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let ruler = Ruler::height(ui, t);
         let most = self.height.or_else(|| free_height(ui)).unwrap_or(f32::INFINITY);
         let height = all.min((most - ruler).max(row + 2.0 * pad));
-        let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, 4.0 * LABELLED));
+        let width = free_width(ui, t.scaled(4.0 * LABELLED));
         let (_, outer) = ui.allocate_space(vec2(width, height + ruler));
 
         let widest = self.lanes.iter().map(|l| one_line(ui, &l.name, t.text_font(), p.text, width * NAMES).size().x).fold(0.0, f32::max);
-        let needed = if widest > 0.0 { (widest + scaled(t, BESIDE)).ceil() } else { 0.0 };
+        let needed = if widest > 0.0 { (widest + t.scaled(BESIDE)).ceil() } else { 0.0 };
         let names = self.side.unwrap_or(needed).min(width / 2.0);
-        let bar = if all > height + 0.5 { scroll::room(t) } else { 0.0 };
+        let bar = if all > height + 0.5 { scroll::room(ui) } else { 0.0 };
         let plot = Rect::from_min_max(outer.min + vec2(names, 0.0), pos2(outer.right() - bar, outer.top() + height));
         let r = ui.interact(plot, id, Sense::click_and_drag());
 
@@ -329,7 +339,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             }
         }
         let beside = Rect::from_min_max(pos2(plot.right(), plot.top()), pos2(outer.right(), plot.bottom()));
-        scroll::scroll(ui, t, id, (Rect::from_min_max(outer.min, plot.max), beside), extent, &mut top);
+        scroll::scroll(ui, id, scroll::DOWN, (Rect::from_min_max(outer.min, plot.max), beside), extent, &mut top);
         ui.data_mut(|d| d.insert_temp(id.with("top"), top));
 
         let scale = scale(shown.range);
@@ -346,10 +356,8 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let ruler = Ruler::new(ui, t, &self.axis, scale);
         ruler.grid(ui, t, plot.y_range());
         let marks = {
-            let mut names = ui.new_child(UiBuilder::new().max_rect(outer));
-            names.shrink_clip_rect(Rect::from_min_max(outer.min, plot.max));
-            let mut inside = ui.new_child(UiBuilder::new().max_rect(plot));
-            inside.shrink_clip_rect(plot);
+            let names = inside(ui, Rect::from_min_max(outer.min, plot.max));
+            let inside = inside(ui, plot);
             let (names, inside) = (&names, &inside);
             let seen = (0..self.lanes.len()).filter(|i| y(*i) < plot.bottom() && y(i + 1) > plot.top());
             let mut marks = Vec::new();
@@ -358,7 +366,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
                 let (from, to) = (y(i), y(i + 1));
                 names.painter().hline(outer.left()..=plot.right(), to - HAIRLINE / 2.0, Stroke::new(HAIRLINE, p.line));
                 let middle = pos2(outer.left(), from + pad + row / 2.0);
-                text_at(names, middle, &lane.name, t.text_font(), p.text, plot.left() - outer.left() - scaled(t, BESIDE));
+                text_at(names, middle, &lane.name, t.text_font(), p.text, plot.left() - outer.left() - t.scaled(BESIDE));
                 for gap in lane.gaps {
                     let gap = Rect::from_x_y_ranges(scale.x(gap.start())..=scale.x(gap.end()), from..=to);
                     hatch(inside, gap, p.line.gamma_multiply(GAP));
@@ -377,7 +385,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             marks.iter().for_each(|mark| self.mark(inside, t, mark));
             if let Some(at) = chosen {
                 let rect = place(t, scale, self.span(at), middle(at));
-                let (stroke, room) = (Stroke::new(scaled(t, CHOSEN), p.text), scaled(t, CHOSEN_ROOM) + scaled(t, CHOSEN));
+                let (stroke, room) = (Stroke::new(t.scaled(CHOSEN), p.text), t.scaled(CHOSEN_ROOM) + t.scaled(CHOSEN));
                 // Drawn itself too, as others may be in front of it.
                 let events = &self.lanes[at.0].events;
                 let found = Found { event: at.1, severity: events.severity(at.1), count: 1, more: false, span: self.span(at) };
@@ -393,7 +401,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         draw::focus(ui, t, &r, plot);
 
         // The most serious one that the pointer is on.
-        let under = |at: Pos2| marks.iter().rev().find(|m| m.rect.expand(scaled(t, REACH)).contains(at));
+        let under = |at: Pos2| marks.iter().rev().find(|m| m.rect.expand(t.scaled(REACH)).contains(at));
         if r.clicked() {
             r.request_focus();
         }
@@ -418,6 +426,14 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
                 chosen = at;
             }
         }
+        let menu_at = asked(&r, &self.menu).and_then(under).map(|m| (m.lane, m.found.event));
+        if menu_at.is_some() {
+            r.request_focus();
+            if self.selected.is_some() {
+                out.selected |= choose(menu_at.map(|at| self.key(at)), &mut self.selected);
+                chosen = menu_at;
+            }
+        }
         ui.data_mut(|d| d.insert_temp(known, chosen.map(|at| self.key(at))));
         if let Some(mark) = r.hover_pos().filter(|_| !r.dragged()).and_then(under) {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -430,6 +446,9 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         if out.moved || out.selected {
             ui.ctx().request_repaint();
         }
+        let mut items = self.menu.take();
+        let there = |key: &K| self.find(ui, id.with("menu"), key.clone()).is_some();
+        menu(ui, &r, menu_at.map(|at| self.key(at)), there, &mut items);
         out
     }
 
@@ -451,29 +470,21 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.lanes[lane].events.span(event).unwrap_or(Span::moment(0))
     }
 
-    /// The lane and place of the event with this key. The last place is tried first; a missing one is looked for everywhere, as it can
-    /// come back anywhere.
+    /// The lane and place of the event with this key.
     fn find(&self, ui: &Ui, id: Id, key: K) -> Option<(usize, usize)> {
-        let id = id.with("place");
-        let there = |(lane, event): (usize, usize)| self.lanes.get(lane).is_some_and(|l| event < l.events.len() && (l.key)(event) == key);
-        let known = ui.data(|d| d.get_temp(id)).filter(|at| there(*at));
-        if known.is_some() {
-            return known;
-        }
-        let within = |(i, lane): (usize, &Lane<'_, K>)| (0..lane.events.len()).find(|e| (lane.key)(*e) == key).map(|e| (i, e));
-        let at = self.lanes.iter().enumerate().find_map(within)?;
-        ui.data_mut(|d| d.insert_temp(id, at));
-        Some(at)
+        let there = |at: &(usize, usize)| self.lanes.get(at.0).is_some_and(|l| at.1 < l.events.len()) && self.key(*at) == key;
+        let within = |lane: usize| (0..self.lanes[lane].events.len()).map(move |event| (lane, event));
+        find(ui, id, there, || (0..self.lanes.len()).flat_map(within).find(there))
     }
 
     /// Finds what to draw on a row.
     fn marks(&self, t: &Theme, lane: usize, row: usize, middle: f32, scale: Scale, out: &mut Vec<Mark>) {
         let from = out.len();
-        for found in self.lanes[lane].events.found(row, scale, scaled(t, APART)) {
+        for found in self.lanes[lane].events.found(row, scale, t.scaled(APART)) {
             let mut rect = place(t, scale, found.span, middle);
             if found.count > 1 {
                 let left = scale.x(found.span.start());
-                let right = scale.x(found.span.end()).max(left + scaled(t, APART) - HAIRLINE);
+                let right = scale.x(found.span.end()).max(left + t.scaled(APART) - HAIRLINE);
                 rect = Rect::from_x_y_ranges(left..=right, rect.y_range());
             }
             out.push(Mark { lane, found, rect, room: f32::INFINITY });
@@ -482,13 +493,13 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             let (next, several) = (out[i + 1].rect, out[i + 1].found.count > 1);
             let mark = &mut out[i];
             // Without a pause between them, those of several are drawn without a gap.
-            if several && mark.found.count > 1 && next.left() - mark.rect.right() < scaled(t, APART) / 2.0 {
+            if several && mark.found.count > 1 && next.left() - mark.rect.right() < t.scaled(APART) / 2.0 {
                 mark.rect.max.x = next.left();
             }
             mark.room = next.left() - mark.rect.right();
             // Marks of moments that are near each other shrink rather than cover each other.
             if mark.found.count == 1 && mark.found.span.is_empty() && mark.room < 0.0 {
-                let by = (-mark.room / 2.0).min(mark.rect.width() / 2.0 - scaled(t, SMALLEST)).max(0.0);
+                let by = (-mark.room / 2.0).min(mark.rect.width() / 2.0 - t.scaled(SMALLEST)).max(0.0);
                 mark.rect = mark.rect.shrink(by);
             }
         }
@@ -498,19 +509,19 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let (lane, found, rect, p) = (&self.lanes[mark.lane], mark.found, mark.rect, &t.palette);
         let status = STATUSES[found.severity];
         let color = status.map_or(lane.color.unwrap_or(p.accent), |s| s.color(t));
-        let (painter, seen, pad) = (ui.painter(), ui.clip_rect(), scaled(t, PAD));
-        if !rect.expand2(vec2(scaled(t, MOMENT), 0.0)).intersects(seen) && mark.room <= 0.0 {
+        let (painter, seen, pad) = (ui.painter(), ui.clip_rect(), t.scaled(PAD));
+        if !rect.expand2(vec2(t.scaled(MOMENT), 0.0)).intersects(seen) && mark.room <= 0.0 {
             return;
         }
         let beside = |text: &str| {
             let room = mark.room.min(seen.right() - rect.right()) - 2.0 * pad;
-            if room > scaled(t, LABEL_ROOM) && rect.right() > seen.left() {
+            if room > t.scaled(LABEL_ROOM) && rect.right() > seen.left() {
                 text_at(ui, pos2(rect.right() + pad, rect.center().y), text, small_font(t), p.muted, room);
             }
         };
         if found.count > 1 {
             painter.rect_filled(rect, 0.0, color);
-            let (cap, gap) = (scaled(t, CAP), scaled(t, CAP_GAP));
+            let (cap, gap) = (t.scaled(CAP), t.scaled(CAP_GAP));
             let above = rect.top() - gap;
             painter.rect_filled(Rect::from_x_y_ranges(rect.x_range(), above - cap..=above), 0.0, color);
             beside(&count(found));
@@ -521,21 +532,21 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             {
                 beside(&label(found.event));
             }
-        } else if rect.width() < scaled(t, WIDE) {
+        } else if rect.width() < t.scaled(WIDE) {
             painter.rect_filled(rect, 0.0, color);
         } else {
             // Cut near the edges, where its corners are not seen.
-            let shape = rect.intersect(seen.expand(scaled(t, 2.0 * ROW)));
+            let shape = rect.intersect(seen.expand(2.0 * dense(t, ROW)));
             let fill = color.lerp_to_gamma(p.panel, INSIDE);
             painter.add(t.surface(shape, t.style.corner.min(ROUNDEST), fill, Stroke::new(HAIRLINE, color)));
             let mut left = rect.left().max(seen.left()) + pad;
             if found.severity >= SERIOUS {
-                let r = scaled(t, MOMENT) * 0.8;
+                let r = t.scaled(MOMENT) * 0.8;
                 painter.add(status_mark(status, pos2(left + r, rect.center().y), r, color));
                 left += 2.0 * r + pad;
             }
             let room = rect.right().min(seen.right()) - left - pad;
-            if room > scaled(t, LABEL_ROOM)
+            if room > t.scaled(LABEL_ROOM)
                 && let Some(label) = &lane.label
             {
                 text_at(ui, pos2(left, rect.center().y), &label(found.event), small_font(t), p.text, room);
@@ -548,18 +559,18 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let there = |(lane, event): (usize, usize)| self.lanes.get(lane).is_some_and(|l| event < l.events.len());
         for link in self.links.iter().filter(|link| there(link.from) && there(link.to)) {
             let (first, second) = (self.span(link.from), self.span(link.to));
-            let to = pos2(scale.x(second.start()) - scaled(t, MOMENT), middle(link.to));
+            let to = pos2(scale.x(second.start()) - t.scaled(MOMENT), middle(link.to));
             // From the end of the first, or from the inside of one that still goes on when the second begins.
             let (left, right) = (scale.x(first.start()), scale.x(first.end()));
-            let from = pos2(if first.end() > second.start() { (to.x - scaled(t, BEND)).max(left) } else { right }, middle(link.from));
-            let bend = ((to.x - from.x).abs() / 2.0).clamp(scaled(t, BEND), seen.width().max(scaled(t, BEND)));
+            let from = pos2(if first.end() > second.start() { (to.x - t.scaled(BEND)).max(left) } else { right }, middle(link.from));
+            let bend = ((to.x - from.x).abs() / 2.0).clamp(t.scaled(BEND), seen.width().max(t.scaled(BEND)));
             if !Rect::from_two_pos(from, to).expand2(vec2(bend, HEAD)).intersects(seen) {
                 continue;
             }
             let lit = chosen.is_some_and(|at| at == link.from || at == link.to);
             let color = if lit { t.palette.accent } else { t.palette.muted.gamma_multiply(LINK) };
             let stroke = Stroke::new(if lit { CHOSEN } else { HAIRLINE }, color);
-            let head = scaled(t, HEAD);
+            let head = t.scaled(HEAD);
             let end = to - vec2(head, 0.0);
             let points = [from, from + vec2(bend, 0.0), end - vec2(bend, 0.0), end];
             ui.painter().add(CubicBezierShape::from_points_stroke(points, false, Color32::TRANSPARENT, stroke));
@@ -605,8 +616,8 @@ fn count(found: Found) -> String {
 fn place(t: &Theme, scale: Scale, span: Span, middle: f32) -> Rect {
     let (left, right) = (scale.x(span.start()), scale.x(span.end()));
     if span.is_empty() {
-        return Rect::from_center_size(pos2(left, middle), vec2(1.0, 1.0) * 2.0 * scaled(t, MOMENT));
+        return Rect::from_center_size(pos2(left, middle), vec2(1.0, 1.0) * 2.0 * t.scaled(MOMENT));
     }
-    let half = scaled(t, BAR) / 2.0;
-    Rect::from_min_max(pos2(left, middle - half), pos2(right.max(left + scaled(t, 2.0)), middle + half))
+    let half = dense(t, BAR) / 2.0;
+    Rect::from_min_max(pos2(left, middle - half), pos2(right.max(left + t.scaled(2.0)), middle + half))
 }
