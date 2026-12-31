@@ -2,6 +2,12 @@
 
 What changes for apps that use viewr-ops, the newest version first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a new second number (0.1 to 0.2) can need changes in your app, and a new third number does not.
 
+## Unreleased
+
+Apps made for 0.1.0 need no changes.
+
+- **viewr:** 0.2.3 or newer, which can be light or dark like the system. The views follow.
+
 ## 0.1.0 (2026-12-31)
 
 The first version, for viewr 0.2.2 and Rust 1.96 or newer.

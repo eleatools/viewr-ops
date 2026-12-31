@@ -8,7 +8,7 @@ description = "The views of viewr-ops, to try in a browser"
 publish = false
 
 [dependencies]
-viewr = "0.2.2"
+viewr = "0.2.3"
 viewr-ops = { path = ".." }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

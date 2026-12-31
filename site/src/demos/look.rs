@@ -3,7 +3,7 @@ use crate::code::{Chain, function, with};
 use viewr::{
     Density, Dropdown, Fonts, Palette, Slider, Style, Switch, Theme,
     egui::{Color32, Context, Ui},
-    install,
+    follow_system, install,
 };
 
 /// The theme of the whole page, which is a page of its own too.
@@ -11,6 +11,8 @@ pub struct Look {
     pub style: Style,
     pub palette: Palette,
     pub compact: bool,
+    /// Light or dark like the system, in place of what the palette is.
+    system: bool,
     accent: Option<Color32>,
     corner: Option<f32>,
     fonts: Fonts,
@@ -22,22 +24,35 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         let Theme { style, palette, fonts, text_size, .. } = Theme::default();
-        Self { style, palette, compact: false, accent: None, corner: None, fonts, text_size, sample: Together::default() }
+        Self { style, palette, compact: false, system: false, accent: None, corner: None, fonts, text_size, sample: Together::default() }
     }
 }
 
 impl Look {
     /// Has the app look like this, unless it does.
-    pub fn install(&self, ctx: &Context, installed: &mut Option<Theme>) {
-        let wanted = self.build().0;
+    pub fn install(&self, ctx: &Context, installed: &mut Option<[Theme; 2]>) {
+        let wanted = self.palettes().map(|palette| self.build(palette).0);
         if installed.as_ref() != Some(&wanted) {
-            install(ctx, wanted.clone());
+            let [light, dark] = wanted.clone();
+            if self.system {
+                follow_system(ctx, light, dark)
+            } else {
+                install(ctx, light)
+            }
             *installed = Some(wanted);
         }
     }
 
-    fn build(&self) -> (Theme, Chain) {
-        let palette = self.palette.clone();
+    /// The palette for when the system is light, and the one for when it is dark.
+    fn palettes(&self) -> [Palette; 2] {
+        let family = |palette: &Palette| palette.name.split(' ').next().map(String::from);
+        [false, true].map(|dark| {
+            let same = |p: &Palette| self.system && p.dark == dark && family(p) == family(&self.palette);
+            Palette::ALL.into_iter().find(same).unwrap_or_else(|| self.palette.clone())
+        })
+    }
+
+    fn build(&self, palette: Palette) -> (Theme, Chain) {
         let style = self.style.clone().with(|s| s.corner = self.corner.unwrap_or(s.corner));
         let mut shape = constant("Style", &self.style.name);
         if let Some(corner) = self.corner {
@@ -62,15 +77,23 @@ impl Look {
 impl Demo for Look {
     fn show(&mut self, ui: &mut Ui) -> String {
         self.sample.show(ui);
-        let body = String::from("    // Once, at start, and again whenever it changes.\n")
-            + &self.build().1.statement(4, "let theme = ", "", ";")
-            + "    viewr::install(ctx, theme);\n";
+        let [light, dark] = self.palettes().map(|palette| self.build(palette).1);
+        let mut body = String::from("    // Once, at start, and again whenever it changes.\n");
+        if self.system {
+            body += &light.statement(4, "let light = ", "", ";");
+            body += &dark.statement(4, "let dark = ", "", ";");
+            body += "    viewr::follow_system(ctx, light, dark);\n";
+        } else {
+            body += &light.statement(4, "let theme = ", "", ";");
+            body += "    viewr::install(ctx, theme);\n";
+        }
         function("", "set_theme", &["ctx: &egui::Context"], &body)
     }
 
     fn options(&mut self, ui: &mut Ui) {
         field(ui, "Style", |ui| Dropdown::new(&mut self.style, &Style::ALL, |s| s.name.to_string()).show(ui));
         field(ui, "Palette", |ui| Dropdown::new(&mut self.palette, &Palette::ALL, |p| p.name.to_string()).show(ui));
+        Switch::new(&mut self.system, "Light or dark like the system").show(ui);
         ui.horizontal(|ui| {
             let mut own = self.accent.is_some();
             if Switch::new(&mut own, "Its own accent").show(ui).changed() {
@@ -109,6 +132,7 @@ impl Look {
                     style: style.clone(),
                     palette,
                     compact: on(0),
+                    system: j % 3 == 0,
                     accent: on(1).then_some(Color32::from_rgb(1, 2, 3)),
                     corner: on(2).then_some(7.0),
                     fonts: [Fonts::plex(), Fonts::atkinson(), Fonts::EGUI][bits % 3].clone(),

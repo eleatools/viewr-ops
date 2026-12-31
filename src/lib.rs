@@ -1,5 +1,5 @@
 //! [egui](viewr::egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident
-//! analysis, packet and file inspectors, and debuggers. They follow the themes of [viewr].
+//! analysis, packet and file inspectors, and debuggers. They are built on [viewr].
 //!
 //! ```no_run
 //! use viewr_ops::{ActivityBar, Axis, Lane, Span, Timeline};
@@ -42,9 +42,11 @@
 //! into view, except in a [`LineChart`]. By default items are known by their index. Give them a `key` when they come, go or are sorted, so
 //! that the choice stays on the same item.
 //!
-//! # Themes
+//! # Built on viewr
 //!
-//! A view uses the nearest theme of viewr, or its own `style`, `palette` and `accent`. [`DataColors`] gives colours for data that suit it.
+//! The theme of your app is that of the views too, as set with [`viewr::install`], or with [`viewr::follow_system`] to be light or dark like
+//! the system. A view can also have its own `style`, `palette` and `accent`. Everything else in [viewr] works beside the views, and
+//! [`DataColors`] gives colours for data that suit the theme.
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]

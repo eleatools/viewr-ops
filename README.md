@@ -4,7 +4,7 @@
 
 viewr-ops is a set of [egui](https://github.com/emilk/egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident analysis, packet and file inspectors, and debuggers.
 
-It has timelines, metric charts, live logs, process trees, hex views, heat maps and network graphs. They handle millions of events, work together, and follow the themes of [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
+It has timelines, metric charts, live logs, process trees, hex views, heat maps and network graphs. They handle millions of events, work together, and are built on [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
 
 **[Try every view in your browser](https://eleatools.github.io/viewr-ops/)**: change its options and its theme, and copy the code.
 
@@ -29,8 +29,6 @@ Timeline::new(&lanes).axis(Axis::clock()).range(&mut shown).select(&mut chosen).
 
 Errors and short peaks stay visible at any zoom, also when thousands of events share a pixel.
 
-`DataColors` gives colours for series and amounts that suit the theme.
-
 ## Getting started
 
 An app needs viewr-ops, viewr and [eframe](https://crates.io/crates/eframe), which opens the window:
@@ -45,6 +43,18 @@ viewr-ops = "0.1"
 - **Your app keeps the data.** A view takes a count and a function that returns the item at an index. It only draws: collecting and parsing are up to your app.
 - **Your app keeps the range and the selection.** Views that are given the same ones move together and show the same choice.
 - **An `Axis` says what values are:** a clock, elapsed time, positions or addresses. They are whole numbers, exact to the nanosecond and to the last 64-bit address.
+
+## Built on viewr
+
+The theme of your app is that of the views too: its style, palette, accent, density, fonts and text size, and light or dark like the system. Set it once, with viewr:
+
+```rust
+let light = Theme::new(Style::SOFT, Palette::TEAL_LIGHT);
+let dark = Theme::new(Style::SOFT, Palette::TEAL_DARK);
+viewr::follow_system(ctx, light, dark);
+```
+
+Everything else in viewr works beside the views: put them in a `Card` or a `Split`, and add its buttons, forms, menus and dialogs. `DataColors` gives colours for series and amounts that suit the theme.
 
 ## Large data
 

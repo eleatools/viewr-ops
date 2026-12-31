@@ -55,7 +55,7 @@ pub struct Site {
     shown: Shown,
     find: String,
     look: Look,
-    installed: Option<Theme>,
+    installed: Option<[Theme; 2]>,
     /// Those of `PARTS`.
     demos: Vec<Box<dyn Demo>>,
     /// The end of the address, as it was last seen or set.
