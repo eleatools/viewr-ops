@@ -2,8 +2,8 @@
 
 use viewr::{Palette, Theme, egui::Color32};
 
-/// Colours that tell sets of data apart, or that show how much there is of something. They come from a theme, so they change with it,
-/// and stand out from its backgrounds in dark and light palettes, also those of your own.
+/// Colours for data that go with a theme: to tell series apart, or to show amounts. They stand out from the background in dark and light
+/// palettes, also in your own.
 ///
 /// ```
 /// # fn draw(ui: &viewr::egui::Ui) {
@@ -21,8 +21,8 @@ pub struct DataColors {
     first: usize,
 }
 
-/// The hues of series, in degrees, with how light and how strong each is in a dark and in a light palette. Neighbours differ most, also
-/// to the colour-blind, and so do the last and the first: the order can start anywhere.
+/// The hues of series, in degrees, with the lightness and strength of each in a dark and in a light palette. Neighbours differ most, also
+/// to the colour-blind, and so do the last and the first, as the order can start anywhere.
 const HUES: [(f32, [f32; 2], [f32; 2]); DataColors::SERIES] = [
     (255.0, [0.66, 0.15], [0.55, 0.17]),
     (45.0, [0.70, 0.17], [0.63, 0.18]),
@@ -57,7 +57,7 @@ impl DataColors {
         Self { palette: theme.palette.clone(), first }
     }
 
-    /// The colour of a series, by its place. Beyond [`SERIES`](Self::SERIES) they repeat, so name the series as well.
+    /// The colour of a series, by its index. They repeat beyond [`SERIES`](Self::SERIES), so name the series as well.
     pub fn series(&self, index: usize) -> Color32 {
         let p = &self.palette;
         let (hue, dark, light) = HUES[(self.first + index % HUES.len()) % HUES.len()];
@@ -72,7 +72,7 @@ impl DataColors {
         }
     }
 
-    /// The colour of an amount, from 0 for the least to 1 for the most: the further, the more it stands out from the background.
+    /// The colour of an amount, from 0 for the least to 1 for the most, which stands out most.
     pub fn heat(&self, amount: f32) -> Color32 {
         let p = &self.palette;
         let t = if amount.is_nan() { 0.0 } else { amount.clamp(0.0, 1.0) };
@@ -116,7 +116,7 @@ pub(crate) fn oklab(c: Color32) -> [f32; 3] {
     ]
 }
 
-/// The other way round. The error is the nearest colour, for one that a screen cannot show.
+/// The other way round. The error is the nearest colour that a screen can show.
 fn srgb([l, a, b]: [f32; 3]) -> Result<Color32, Color32> {
     let cube = |v: f32| v * v * v;
     let x = cube(l + 0.396_337_78 * a + 0.215_803_76 * b);

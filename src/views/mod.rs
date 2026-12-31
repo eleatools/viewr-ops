@@ -1,12 +1,12 @@
 //! The views. Each finds its theme by itself, is drawn with `show`, and knows of no other.
 
-/// Gives a view the methods that change its theme, and with the first form a name to keep what the user did to it under.
+/// Gives a view the methods that change its theme and, in the first form, its id.
 macro_rules! view {
     (id [$($generics:tt)*] $name:ident $(<$($args:tt),*>)?) => {
         view!([$($generics)*] $name $(<$($args),*>)?);
         impl<$($generics)*> $name $(<$($args),*>)? {
-            /// Keeps how far it is scrolled and zoomed under this name, wherever it is drawn. Without it that goes by its place among the
-            /// other components, and starts afresh when something before it comes or goes.
+            /// Keeps the scroll position and zoom under this name. By default they go by the view's place among other components, and are
+            /// lost when something before it comes or goes.
             pub fn id(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
                 self.over.id = Some(viewr::egui::Id::unique(("viewr-ops", stringify!($name), id)));
                 self
@@ -81,7 +81,7 @@ struct Overrides {
 }
 
 impl Overrides {
-    /// Draws a view with its theme and the id it goes by, as a section of its own when that theme differs from the one around it.
+    /// Draws a view with its theme and id, as a section of its own when its theme differs from the one around it.
     fn section<R>(self, ui: &mut Ui, draw: impl FnOnce(&mut Ui, &Arc<Theme>, Id) -> R) -> R {
         let around = theme(ui);
         let Self { style, palette, accent, id } = self;

@@ -26,6 +26,12 @@ impl Scale {
         let part = f64::from(x - self.left) / f64::from((self.right - self.left).max(f32::EPSILON));
         self.span.part(part)
     }
+
+    /// How exact a moment can be seen: 1, 10, 100 and so on.
+    pub fn exact(self) -> i128 {
+        let point = self.span.len() / (self.right - self.left).max(1.0) as u128;
+        10_i128.pow(i128::try_from(point).unwrap_or(i128::MAX).max(1).ilog10())
+    }
 }
 
 impl Span {

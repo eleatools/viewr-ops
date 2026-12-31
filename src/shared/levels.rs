@@ -10,8 +10,8 @@ pub(crate) trait Fold: Copy {
 /// How many items one summary is for, on every level.
 const WIDE: usize = 16;
 
-/// Summaries of a list in several levels: the first has one for each few items, the next one for each few of those, and so on. The items
-/// themselves stay with their owner, who gives their summaries as `leaf`.
+/// Summaries of a list in several levels: the first has one for each few items, the next one for each few of those, and so on. The owner
+/// of the items gives their summaries as `leaf`.
 #[derive(Debug, Clone)]
 pub(crate) struct Levels<T> {
     count: usize,
@@ -51,6 +51,26 @@ impl<T: Fold> Levels<T> {
         }
     }
 
+    /// Takes away all but the first so many items.
+    pub fn truncate(&mut self, count: usize, leaf: impl Fn(usize) -> T) {
+        self.count = count.min(self.count);
+        let mut below = self.count;
+        if below == 0 {
+            self.levels.clear();
+        }
+        for k in 0..self.levels.len() {
+            let len = below.div_ceil(WIDE);
+            // The last one was for more than there is now.
+            let last = ((len - 1) * WIDE..below).map(|i| self.get(k, i, &leaf)).fold(T::NONE, T::with);
+            self.levels[k].truncate(len);
+            self.levels[k][len - 1] = last;
+            if len == 1 {
+                return self.levels.truncate(k + 1);
+            }
+            below = len;
+        }
+    }
+
     fn get(&self, level: usize, at: usize, leaf: &impl Fn(usize) -> T) -> T {
         if level == 0 { leaf(at) } else { self.levels[level - 1][at] }
     }
@@ -75,7 +95,7 @@ impl<T: Fold> Levels<T> {
         out
     }
 
-    /// The first item from one place up to another that `holds`, which must also hold for the summary of any items among which one does.
+    /// The first item from one place up to another that `holds`, which must also hold for any summary that includes such an item.
     pub fn first(&self, from: usize, to: usize, leaf: impl Fn(usize) -> T, holds: impl Fn(T) -> bool) -> Option<usize> {
         let (mut at, to, mut level) = (from, to.min(self.count), self.levels.len());
         while at < to {

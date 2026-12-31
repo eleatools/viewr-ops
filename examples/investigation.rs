@@ -1,5 +1,4 @@
-//! What happened in a week in which someone guessed a password: when logins failed, what followed, and which machines and accounts were
-//! involved. All of it is made up.
+//! A security investigation: failed logins, what followed, and the machines and accounts involved. All data is made up.
 //!
 //!     cargo run --example investigation
 

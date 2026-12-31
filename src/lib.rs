@@ -1,49 +1,50 @@
-//! Views for [egui](viewr::egui) that show what happened, when, and what was involved, drawn in the themes of [viewr].
+//! [egui](viewr::egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident
+//! analysis, packet and file inspectors, and debuggers. They follow the themes of [viewr].
 //!
 //! ```no_run
-//! use viewr_ops::{ActivityBar, Axis, Span};
+//! use viewr_ops::{ActivityBar, Axis, Lane, Span, Timeline};
 //!
-//! # fn draw(ui: &mut viewr::egui::Ui, whole: Span, counts: &[u32], shown: &mut Option<Span>) {
-//! // How much happened when. Dragging on it chooses a range, which your app keeps.
+//! # fn draw(ui: &mut viewr::egui::Ui, whole: Span, counts: &[u32], lanes: &[Lane<'_>], shown: &mut Option<Span>) {
+//! // An overview of a whole log. Dragging on it chooses the range that the timeline shows.
 //! ActivityBar::new(whole, counts.len(), |i| counts[i]).axis(Axis::clock()).range(shown).show(ui);
+//! Timeline::new(lanes).axis(Axis::clock()).range(shown).show(ui);
 //! # }
 //! ```
 //!
 //! # Views
 //!
-//! - [`ActivityBar`]: how much happened when, as a thin strip to choose a range on.
+//! - [`ActivityBar`]: an overview of activity, to choose a range on.
 //! - [`Timeline`]: events in lanes, and what led to what.
-//! - [`LineChart`]: values over time, with the levels they should stay below.
-//! - [`Stream`]: lines that keep coming, such as those of a log.
-//! - [`TreeTable`]: a table whose rows are inside each other, such as processes.
-//! - [`HexView`]: the bytes of a file, of memory or of a packet.
-//! - [`Matrix`]: how much there is for each row and column, as colours.
-//! - [`Graph`]: things and the links between them.
+//! - [`LineChart`]: metrics over time, with thresholds.
+//! - [`Stream`]: a live log.
+//! - [`TreeTable`]: a table of nested rows, such as a process tree.
+//! - [`HexView`]: the bytes of a file, memory or a packet.
+//! - [`Matrix`]: a heat map by row and column.
+//! - [`Graph`]: nodes and the links between them.
 //!
-//! # Your app keeps the data
+//! # Data
 //!
-//! A view is given a count and a function that returns what is at a place, so your data stays as it is, where it is. Views only draw:
-//! they do not collect, read or work out anything.
+//! Your app keeps the data. A view takes a count and a function that returns the item at an index, and only draws: collecting and parsing
+//! are up to your app.
 //!
-//! Only what is on the screen is asked for, so that much data is as quick to draw as little. Where that takes some preparation, your app
-//! makes it once and keeps it: [`Events`] for a timeline, and [`Extremes`] for a very long line.
-//!
-//! # What is chosen
-//!
-//! A view in which something can be chosen has a `select`, which is given an `Option` of your app. Views that are given the same one show
-//! the same choice, and what your app chooses is brought into view. By default things are known by their place; with a `key`, they are known
-//! by what you know them by, so that the choice stays right when others come and go.
+//! Text, bytes and cells are read only where they are on the screen. Some views read all of something in every frame, and say so. For a
+//! timeline and for very long lines, your app prepares [`Events`] and [`Extremes`] once and keeps them.
 //!
 //! # Ranges
 //!
-//! A [`Span`] is a stretch of time or of positions, and an [`Axis`] says which, and how to write it. The range that is shown is an
-//! `Option<Span>` of your app, in which `None` is everything. The app can set it at any time, and learns from the response when the
-//! user changed it. Views that are given the same range move together.
+//! A [`Span`] is a stretch of time or of positions, and an [`Axis`] says which, and how to write it. Your app keeps the range as an
+//! `Option<Span>`, in which `None` is everything. It can set the range at any time, and the response tells when the user changed it. Views
+//! that are given the same range move together.
+//!
+//! # Selection
+//!
+//! `select` takes an `Option` of your app. Views that are given the same one show the same choice, and one that your app makes is brought
+//! into view, except in a [`LineChart`]. By default items are known by their index. Give them a `key` when they come, go or are sorted, so
+//! that the choice stays on the same item.
 //!
 //! # Themes
 //!
-//! A view uses the nearest theme of viewr: that of the app, of a section, or its own `style`, `palette` and `accent`. For colours of
-//! data that go with a theme, there is [`DataColors`].
+//! A view uses the nearest theme of viewr, or its own `style`, `palette` and `accent`. [`DataColors`] gives colours for data that suit it.
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]

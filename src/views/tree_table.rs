@@ -1,4 +1,4 @@
-//! A table whose rows are inside each other.
+//! A table of nested rows.
 
 use super::Overrides;
 use crate::shared::{
@@ -31,7 +31,7 @@ pub struct TreeTableResponse<K> {
     pub opened: Option<K>,
 }
 
-/// A table whose rows can be inside each other, such as processes under those that started them, or the fields of a packet.
+/// A table of nested rows, such as a process tree or the fields of a packet.
 ///
 /// ```
 /// # struct Process { id: u32, name: String, depth: usize, memory: String }
@@ -54,14 +54,13 @@ pub struct TreeTableResponse<K> {
 /// # }
 /// ```
 ///
-/// The rows are given in the order in which they are read: each is followed by those inside it, which are one deeper. Everything is open
-/// at first, and your app keeps what the user closed. Contents are asked for only for the rows on the screen. How deep each row is
-/// is asked for all of them in every frame once something is closed, which takes a few milliseconds for a million rows.
+/// Rows are given in reading order: each is followed by those inside it, one level deeper. All are open at first, and your app keeps
+/// which are closed. Only the rows on the screen are filled, but once one is closed, the depth of every row is read in every frame, which
+/// takes a few milliseconds for a million.
 ///
 /// # Keys
 ///
-/// Those of a [`Table`]. The left arrow closes a row, or goes to the one it is in, and the right arrow opens it, or goes to the first one
-/// inside.
+/// Those of a [`Table`]. Left closes a row or goes to its parent, and right opens it or goes to its first child.
 #[must_use = "nothing is drawn without `show`"]
 pub struct TreeTable<'a, K = usize> {
     columns: &'a [Column],
@@ -79,7 +78,7 @@ pub struct TreeTable<'a, K = usize> {
 view!(id ['a, K] TreeTable<'a, K>);
 
 impl<'a> TreeTable<'a> {
-    /// A table with these columns and this many rows. `depth` gives how deep a row is, from 0, by its place.
+    /// A table with these columns and this many rows. `depth` gives how deep a row is, from 0, by its index.
     pub fn new(columns: &'a [Column], count: usize, depth: impl Fn(usize) -> usize + 'a) -> Self {
         Self {
             columns,
@@ -97,13 +96,13 @@ impl<'a> TreeTable<'a> {
 }
 
 impl<'a, K> TreeTable<'a, K> {
-    /// What your app knows each row by, given its place, such as the number of a process. What is chosen and closed then stays so while rows
-    /// come, go and are sorted. Call this before [`select`](Self::select) and [`closed`](Self::closed).
+    /// The key your app knows a row by, given its index, such as a process id. Choices and closed rows then survive sorting and changes.
+    /// Call this before [`select`](Self::select) and [`closed`](Self::closed).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> TreeTable<'a, L> {
         let Self { columns, count, depth, sort, height, empty, over, .. } = self;
         TreeTable { columns, count, depth, key: Box::new(key), selected: None, closed: None, sort, height, empty, over }
     }
-    /// Lets the user choose a row. Your app keeps its key. When your app chooses one, it is brought into view, and what it is in is opened.
+    /// Lets the user choose a row. Your app keeps its key. One that your app chooses is brought into view, and its parents are opened.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
         self.selected = Some(selected);
         self
@@ -113,14 +112,12 @@ impl<'a, K> TreeTable<'a, K> {
         self.closed = Some(closed);
         self
     }
-    /// Lets the user choose an order by clicking a heading. Sort the rows when the response says `sorted`, keeping each before those inside
-    /// it.
+    /// Lets the user sort by clicking a heading. Sort the rows when the response says `sorted`, keeping each before those inside it.
     pub fn sort(mut self, sort: &'a mut Option<Sort>) -> Self {
         self.sort = Some(sort);
         self
     }
-    /// The most height it takes, headings included. Without it, that is the height there is, or that of all its rows inside something that
-    /// scrolls already.
+    /// The most height, headings included. By default, it fits what is there, or all rows inside a scroll area.
     pub fn height(mut self, height: f32) -> Self {
         self.height = usable(height);
         self
@@ -146,7 +143,7 @@ pub struct TreeRow<'r, 't> {
 }
 
 impl TreeRow<'_, '_> {
-    /// The place of this row, from 0.
+    /// The index of this row.
     pub fn index(&self) -> usize {
         self.index
     }
@@ -157,7 +154,7 @@ impl TreeRow<'_, '_> {
             return self.row.text(plain(&text));
         }
         let t = self.t;
-        self.branch(&text.clone(), |ui| {
+        self.branch(&text, |ui| {
             let shown = one_line(ui, &text, t.text_font(), t.palette.text, ui.available_width());
             let (rect, _) = ui.allocate_exact_size(vec2(shown.size().x, ui.available_height()), Sense::hover());
             ui.painter().galley(pos2(rect.left(), rect.center().y - shown.size().y / 2.0), shown, t.palette.text);
@@ -328,7 +325,7 @@ impl<K: Ord + Clone + Send + Sync + 'static> TreeTable<'_, K> {
             out.selected = true;
             **selected = now;
         }
-        // What the arrows chose may be out of view, and is then brought into it like one that your app chose.
+        // What the arrows chose is brought into view like a choice of the app.
         let seen = self.selected.as_ref().and_then(|s| (**s).clone()).filter(|_| !stepped && (chosen.is_some() || out.selected));
         ui.data_mut(|d| d.insert_temp(known, seen));
         if stepped {

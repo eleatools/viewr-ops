@@ -1,5 +1,6 @@
 use super::*;
 use crate::views::{LINKED, placed};
+use viewr::Status;
 
 /// A tree in which each has three below it, and a ring beside it.
 fn links() -> Vec<(usize, usize)> {
@@ -134,6 +135,73 @@ fn the_arrows_go_to_a_node_in_that_direction() {
         let now = places.iter().find(|(n, _)| Some(*n) == app.chosen).unwrap();
         assert!(now.0 == "b" || (now.1 - at).dot(to) > 0.0, "{k:?} {now:?}");
     }
+}
+
+#[test]
+fn a_node_that_is_dragged_stays_in_hand_when_others_come() {
+    let mut app = App::new();
+    let from = app.place("d");
+    app.frame(vec![Event::PointerMoved(from)]);
+    app.frame(button(from, true));
+    app.frame(vec![Event::PointerMoved(from + vec2(30.0, 0.0))]);
+    app.nodes = vec!["new", "a", "b", "c", "d"];
+    let to = from + vec2(90.0, 5.0);
+    app.frame(vec![Event::PointerMoved(to)]);
+    assert!(app.place("d").distance(to) < 1.0, "{:?} {to:?}", app.place("d"));
+}
+
+#[test]
+fn a_chosen_node_does_not_pull_the_user_back_when_others_come() {
+    let mut app = App::new();
+    app.chosen = Some("d");
+    app.frame(vec![]);
+    // So far down that it is out of view, and the first one is not.
+    app.drag(pos2(20.0, 20.0), pos2(20.0, 120.0));
+    let away = app.place("a");
+    app.nodes = vec!["new", "a", "b", "c", "d"];
+    app.frame(vec![]);
+    assert!(app.place("a").distance(away) < 80.0, "{:?} {away:?}", app.place("a"));
+}
+
+/// Draws a graph with everything known about it, with the pointer here.
+fn show(count: usize, links: &[(usize, usize)], status: impl Fn(usize) -> Status, at: Pos2) -> Vec<ClippedShape> {
+    let ctx = with(Theme::default());
+    let mut shapes = Vec::new();
+    for input in [vec![], vec![Event::PointerMoved(at)], vec![], vec![]].into_iter().enumerate() {
+        shapes = frame(&ctx, input.0 as f64, input.1, |ui| {
+            let graph = Graph::new(count, |i| i.to_string()).links(links.len(), |i| links[i]).link_text(|i| format!("link {i}"));
+            _ = graph.link_status(|i| Some(status(i))).status(|i| Some(status(i))).show(ui);
+        });
+    }
+    shapes
+}
+
+#[test]
+fn an_error_is_not_hidden_by_what_comes_after_it() {
+    let t = Theme::default();
+    let status = |i| if i == 0 { Status::Error } else { Status::Ok };
+    let shapes = show(2, &[(0, 1), (0, 1)], status, pos2(5.0, 5.0));
+    let mut lines = shapes.iter().filter_map(|s| if let Shape::LineSegment { stroke, .. } = &s.shape { Some(stroke.color) } else { None });
+    assert_eq!(lines.next_back(), Some(Status::Error.color(&t).gamma_multiply(0.8)));
+    // The marks of all nodes are on top of all nodes, and that of an error comes last.
+    let filled = |s: &ClippedShape, color| matches!(&s.shape, Shape::Path(p) if p.fill == color);
+    let error = shapes.iter().rposition(|s| filled(s, Status::Error.color(&t))).unwrap();
+    let after = shapes[error + 1..]
+        .iter()
+        .any(|s| matches!(&s.shape, Shape::Circle(c) if c.fill == t.palette.accent || c.fill == Status::Ok.color(&t)));
+    assert!(!after);
+}
+
+#[test]
+fn the_pointer_is_told_about_the_most_serious_link_and_one_to_itself() {
+    let status = |i| if i == 0 { Status::Error } else { Status::Ok };
+    let said = |links: &[(usize, usize)], at| texts(&show(2, links, status, at)).into_iter().find(|t| t.contains("link"));
+    let shapes = show(2, &[(0, 1)], status, pos2(5.0, 5.0));
+    let line = shapes.iter().find_map(|s| if let Shape::LineSegment { points, .. } = &s.shape { Some(*points) } else { None }).unwrap();
+    assert_eq!(said(&[(0, 1), (0, 1)], line[0].lerp(line[1], 0.5)).unwrap(), "0 → 1\nlink 0");
+    let shapes = show(2, &[(0, 0)], status, pos2(5.0, 5.0));
+    let ring = shapes.iter().find_map(|s| if let Shape::Circle(c) = &s.shape { (c.fill.a() == 0).then_some(*c) } else { None }).unwrap();
+    assert_eq!(said(&[(0, 0)], ring.center - vec2(0.0, ring.radius)).unwrap(), "0 → 0\nlink 0");
 }
 
 /// How long the first frame and the later ones take. Run it with `cargo test --release -- --ignored --nocapture`.

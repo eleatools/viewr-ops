@@ -45,7 +45,7 @@ pub(crate) fn pinch(ui: &Ui, view: &Response) -> f64 {
 }
 
 /// The range after the keys pressed in a view that has the keyboard: the arrows move it, plus and minus zoom, and Home shows everything.
-/// A view that has a use for the up and down arrows keeps those too.
+/// A view that uses the up and down arrows keeps those too.
 pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, vertical_arrows: bool) -> Option<Span> {
     if !view.has_focus() {
         return range;
@@ -55,7 +55,7 @@ pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, v
     ui.input_mut(|i| {
         let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as i32;
         let steps = count(Key::ArrowRight) - count(Key::ArrowLeft);
-        // A keyboard writes + with or without Shift, and = on the same key: both count, so that Shift does not matter.
+        // + and = share a key on many keyboards, so both count, with or without Shift.
         let zoom = count(Key::Plus) + count(Key::Equals) - count(Key::Minus);
         let everything = count(Key::Home) > 0;
         if let (Some(r), true) = (range, steps != 0) {
@@ -74,8 +74,7 @@ pub(crate) fn keys(ui: &Ui, view: &Response, range: Option<Span>, whole: Span, v
     range
 }
 
-/// The range after what the user did to a view that is dragged along: with the pointer, the wheel, fingers or keys. `scale` is the range
-/// as it is drawn now.
+/// The range after the user dragged, zoomed or pressed a key in a view. `scale` is the range as it is drawn now.
 pub(crate) fn navigate(ui: &Ui, view: &Response, scale: Scale, range: Option<Span>, whole: Span, vertical_arrows: bool) -> Option<Span> {
     let (mut range, id, width) = (range, view.id.with("dragged"), f64::from((scale.right - scale.left).max(1.0)));
     // Where the range starts once what is drawn has moved by so many points.

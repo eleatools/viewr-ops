@@ -4,20 +4,20 @@ use std::ops::{Range, RangeInclusive};
 
 /// From one value up to another, which is not in it itself.
 ///
-/// The values are whole numbers: nanoseconds for times, or positions such as those of bytes in a file or in memory. They have 128
-/// bits, so that neither a moment to the nanosecond nor the last address of 64 bits is ever rounded.
+/// The values are whole numbers: nanoseconds, or positions in a file or in memory. They have 128 bits, so that neither a time nor a 64-bit
+/// address is ever rounded.
 ///
 /// ```
 /// use viewr_ops::Span;
 ///
 /// let minute = Span::new(0, 60_000_000_000);
 /// let file = Span::from(0..4096_u64);
-/// // Up to and including the last address, which a range of `u64` could not go past.
+/// // Up to and including the last address.
 /// let memory = Span::from(0..=u64::MAX);
 /// assert_eq!(memory.len(), 1 << 64);
 /// ```
 ///
-/// An app keeps the range that its views show as an `Option<Span>`, in which `None` is everything there is.
+/// Your app keeps the range that its views show as an `Option<Span>`, in which `None` is everything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     start: i128,

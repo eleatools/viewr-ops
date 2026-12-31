@@ -1,5 +1,4 @@
-//! Scrolling through more than a screen could ever hold. egui measures how far something is scrolled in points, which are no longer exact
-//! some million rows down. Here it is counted in rows.
+//! Scrolling, counted in rows. egui counts it in points, which are no longer exact some million rows down.
 
 use super::draw::scaled;
 use viewr::{
@@ -35,7 +34,7 @@ impl Extent {
 }
 
 /// Scrolls with the wheel over `view` and with the bar, which it draws in `bar`, sideways when that is wider than high. Returns whether
-/// the user scrolled. The wheel is left to the page at the ends.
+/// the user scrolled. At the ends, the wheel is left to the page.
 pub(crate) fn scroll(ui: &Ui, t: &Theme, id: Id, (view, bar): (Rect, Rect), extent: Extent, at: &mut f64) -> bool {
     let axis = usize::from(bar.width() <= bar.height());
     let furthest = extent.furthest();
@@ -96,8 +95,7 @@ pub(crate) fn reveal(at: &mut f64, extent: Extent, from: f64, to: f64) {
     *at = at.clamp(0.0, extent.furthest());
 }
 
-/// Where the keys that move through a list go to from a row, or nowhere when none was pressed. The arrows, Page Up, Page Down, Home and
-/// End are the same on every keyboard.
+/// The row that the arrows, Page Up, Page Down, Home and End go to from a row, or none when none was pressed.
 pub(crate) fn walk(ui: &Ui, now: Option<usize>, count: usize, page: usize) -> Option<usize> {
     let last = count.checked_sub(1)?;
     ui.input_mut(|i| {

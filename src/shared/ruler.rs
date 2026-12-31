@@ -46,7 +46,7 @@ impl Ruler {
             return Self { scale, labels: Vec::new(), caption: None };
         }
         let mut most = ((width / scaled(t, NARROW)) as usize).max(1);
-        // Fewer marks, further apart, until every label has room: all of them are shown, so they are evenly spaced.
+        // Fewer marks until every label has room, so that they are evenly spaced.
         let labels = loop {
             let lay = |tick: super::axis::Tick| {
                 let (x, text) = (scale.x(tick.at), lay(tick.label, t.palette.muted));
@@ -68,7 +68,7 @@ impl Ruler {
         let zone = caption(true);
         let said = labels.iter().any(|(l, _)| l.dated && l.left >= after(&zone));
         let caption = if said { zone } else { caption(false) };
-        // What the caption covers goes, and so does what still does not fit when there is hardly any room at all.
+        // What the caption covers goes, and what still does not fit when there is hardly any room.
         let mut free = after(&caption);
         let mut shown = Vec::with_capacity(labels.len());
         for (mut label, text) in labels {

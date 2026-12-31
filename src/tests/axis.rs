@@ -46,7 +46,7 @@ fn the_hour_that_comes_twice_and_the_one_that_never_comes() {
     // From 00:00 to 05:00 on the clock, which takes six hours.
     let autumn = Span::new(utc(AUTUMN - 1, 22, 0), utc(AUTUMN, 4, 0));
     assert_eq!(labels(&clock, autumn, 6), ["2026-10-25", "01:00", "02:00", "02:00", "03:00", "04:00", "05:00"]);
-    assert_eq!(clock.caption(autumn, 6, false).unwrap(), "2026-10-25 UTC+2, then UTC+1");
+    assert_eq!(clock.caption(autumn, 6, false).unwrap(), "2026-10-25 UTC+2 → UTC+1");
     // The first 02:30 and the second.
     let half = |hour| Span::new(utc(AUTUMN, hour, 30), utc(AUTUMN, hour, 31));
     assert_eq!(clock.describe(half(0)), "2026-10-25 02:30:00 – 02:31:00 UTC+2");

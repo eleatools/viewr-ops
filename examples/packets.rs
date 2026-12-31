@@ -1,4 +1,4 @@
-//! A list of packets, the parts of the chosen one, and its bytes. All of them are made up.
+//! A packet inspector: a list of packets, the parts of the chosen one, and its bytes. All data is made up.
 //!
 //!     cargo run --example packets
 

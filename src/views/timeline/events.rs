@@ -1,6 +1,6 @@
 //! Where the events of a lane are, worked out once and asked for in every frame.
 
-use crate::shared::{Fold, Levels, Scale, Span, draw::severity};
+use crate::shared::{Fold, Levels, Scale, Span, draw::severity, first};
 use viewr::Status;
 
 /// The most rows that events of a lane are spread over. What overlaps even then shares the last one.
@@ -8,8 +8,8 @@ const ROWS: usize = 6;
 /// How many events that began before what is shown are counted. Beyond that, there are many.
 const MANY: usize = 100;
 
-/// Where the events of a [`Lane`](crate::Lane) are, and which are serious. Your app makes it once, keeps it beside its events, and makes
-/// it anew when they change; it can [`push`](Self::push) those that are added at the end.
+/// When the events of a [`Lane`](crate::Lane) happened, and which are serious. Make it once, keep it beside your events,
+/// [`push`](Self::push) new ones, and make it anew after any other change.
 ///
 /// ```
 /// # struct Login { from: i128, to: i128, failed: bool }
@@ -24,12 +24,10 @@ const MANY: usize = 100;
 /// # }
 /// ```
 ///
-/// This is what lets a [`Timeline`](crate::Timeline) with a million events look at only a few of them in each frame, and still miss
-/// none that matters: neither one that began long before what is shown and still goes on, nor an error among a thousand others on the
-/// same pixel.
+/// With it, a [`Timeline`](crate::Timeline) looks at only a few of a million events in each frame, and still finds one that began long ago
+/// and goes on, or an error among a thousand others on the same pixel.
 ///
-/// Events that overlap are put on rows below each other, six at most: those that still overlap share the last row. Events keep the places
-/// they were given in, whatever order they come in.
+/// Events can come in any order. Those that overlap go on rows below each other, six at most.
 #[derive(Debug, Clone, Default)]
 pub struct Events {
     spans: Vec<Span>,
@@ -84,24 +82,37 @@ pub(crate) struct Found {
 }
 
 impl Events {
-    /// The places of this many events. `event` gives from when to when each lasted, and its status if it has one, by its place from 0. One
-    /// that starts and ends at the same moment, such as a [`Span::moment`], is something that happened rather than lasted.
+    /// This many events. `event` gives the span of one, and its status if it has one, by its index. An empty span, such as a
+    /// [`Span::moment`], is an event without a duration.
     pub fn new(count: usize, event: impl Fn(usize) -> (Span, Option<Status>)) -> Self {
         let (spans, severities): (Vec<_>, Vec<_>) = (0..count).map(event).map(|(span, status)| (span, severity(status) as u8)).unzip();
         let mut out = Self { rows_of: vec![0; count], spans, severities, rows: Vec::new(), whole: None };
-        out.build();
+        let mut order: Vec<usize> = (0..count).collect();
+        // Quick when they are in order already, as they mostly are.
+        order.sort_by_key(|e| out.spans[*e].start());
+        order.into_iter().for_each(|event| out.place(event));
         out
     }
 
-    /// Adds an event, at the next place. That is quick when it starts no earlier than those before it, and otherwise takes as long as
-    /// making all of this anew.
+    /// Adds an event at the end. This is quick unless many of the others start after it.
     pub fn push(&mut self, span: Span, status: Option<Status>) {
         let event = self.spans.len();
         self.spans.push(span);
         self.severities.push(severity(status) as u8);
         self.rows_of.push(0);
-        let last = self.rows.iter().filter_map(|row| row.events.last()).map(|e| self.spans[*e].start()).max();
-        if last.is_none_or(|last| last <= span.start()) { self.place(event) } else { self.build() }
+        let mut later = Vec::new();
+        for row in &mut self.rows {
+            let stays = row.events.partition_point(|e| self.spans[*e].start() <= span.start());
+            if stays < row.events.len() {
+                later.extend(row.events.drain(stays..));
+                row.ends.truncate(stays, |at| ends(&self.spans, &self.severities, row.events[at]));
+            }
+        }
+        // Rows are filled from the first one on, so those that are empty now are the last.
+        self.rows.retain(|row| !row.events.is_empty());
+        later.sort_by_key(|e| (self.spans[*e].start(), *e));
+        self.place(event);
+        later.into_iter().for_each(|event| self.place(event));
     }
 
     /// How many there are.
@@ -117,14 +128,6 @@ impl Events {
         self.whole
     }
 
-    fn build(&mut self) {
-        (self.rows, self.whole) = (Vec::new(), None);
-        let mut order: Vec<usize> = (0..self.spans.len()).collect();
-        // Most often they are in order already, which this finds out in one go.
-        order.sort_by_key(|e| self.spans[*e].start());
-        order.into_iter().for_each(|event| self.place(event));
-    }
-
     /// Puts an event that starts after the others on the first row where nothing is in its way.
     fn place(&mut self, event: usize) {
         let span = self.spans[event];
@@ -135,17 +138,11 @@ impl Events {
             }
             self.rows.len() - 1
         });
-        let ends = self.ends(event);
+        let ends = ends(&self.spans, &self.severities, event);
         self.rows[row].events.push(event);
         self.rows[row].ends.push(ends);
         self.rows_of[event] = row as u8;
         self.whole = Some(self.whole.map_or(span, |w| Span::new(w.start().min(span.start()), w.end().max(span.end()))));
-    }
-
-    fn ends(&self, event: usize) -> Ends {
-        let mut ends = Ends::NONE;
-        ends.0[usize::from(self.severities[event])] = self.spans[event].end().max(NEVER + 1);
-        ends
     }
 
     pub(crate) fn rows(&self) -> usize {
@@ -161,32 +158,32 @@ impl Events {
         usize::from(self.severities[event])
     }
 
-    /// What to draw on a row, from left to right, with nothing closer together than `apart` points. Its cost goes by the width of the
-    /// screen, not by how many events there are.
+    /// What to draw on a row, from left to right, with nothing closer together than `apart` points. The cost depends on the width of the
+    /// screen, not on the number of events.
     pub(crate) fn found(&self, row: usize, scale: Scale, apart: f32) -> Vec<Found> {
-        let Some(Row { events, ends }) = self.rows.get(row) else { return Vec::new() };
+        let Some(Row { events, ends: levels }) = self.rows.get(row) else { return Vec::new() };
         let (shown, mut out) = (scale.span, Vec::new());
         let start = |at: usize| self.spans[events[at]].start();
-        let leaf = |at: usize| self.ends(events[at]);
-        let first = events.partition_point(|e| self.spans[*e].start() < shown.start());
+        let leaf = |at: usize| ends(&self.spans, &self.severities, events[at]);
+        let began = events.partition_point(|e| self.spans[*e].start() < shown.start());
 
         // Those that began before and still go on.
-        let before = ends.fold(0, first, leaf);
+        let before = levels.fold(0, began, leaf);
         if let Some(severity) = before.worst(shown.start()) {
-            let worst = ends.first(0, first, leaf, |e| e.0[severity] > shown.start()).unwrap_or(0);
+            let worst = levels.first(0, began, leaf, |e| e.0[severity] > shown.start()).unwrap_or(0);
             let (mut count, mut at, mut from) = (0, 0, shown.start());
             while count < MANY
-                && let Some(next) = ends.first(at, first, leaf, |e| e.latest() > shown.start())
+                && let Some(next) = levels.first(at, began, leaf, |e| e.latest() > shown.start())
             {
                 (count, at, from) = (count + 1, next + 1, from.min(start(next)));
             }
             out.push(Found { event: events[worst], severity, count, more: count == MANY, span: Span::new(from, before.latest()) });
         }
 
-        // Counted from 0 rather than from what is shown, so that the same ones stay together while the view moves.
+        // Counted from 0 rather than from the view, so that groups stay the same while it moves.
         let cell = (f64::from(apart / (scale.right - scale.left).max(1.0)) * shown.len() as f64).ceil().max(1.0) as i128;
         let next = |from: i128| from.div_euclid(cell).saturating_add(1).saturating_mul(cell);
-        let (mut at, end) = (first, next(shown.end()));
+        let (mut at, end) = (began, next(shown.end()));
         while at < events.len() && start(at) < end {
             let next = next(start(at));
             let mut to = beyond(at + 1, events.len(), |i| start(i) < next);
@@ -194,9 +191,9 @@ impl Events {
             if to - at > 1 && row + 1 < ROWS && self.spans[events[to - 1]].len() > cell.unsigned_abs() {
                 to -= 1;
             }
-            let all = ends.fold(at, to, leaf);
+            let all = levels.fold(at, to, leaf);
             let severity = all.worst(NEVER).unwrap_or(0);
-            let worst = if to - at == 1 { at } else { ends.first(at, to, leaf, |e| e.0[severity] > NEVER).unwrap_or(at) };
+            let worst = if to - at == 1 { at } else { levels.first(at, to, leaf, |e| e.0[severity] > NEVER).unwrap_or(at) };
             let span = Span::new(start(at), all.latest());
             out.push(Found { event: events[worst], severity, count: to - at, more: false, span });
             at = to;
@@ -226,18 +223,20 @@ impl Events {
     }
 }
 
-/// The first place from `from` on for which `holds` is false, when it is true for all before that. It is looked for nearby first, as that
-/// is where it most often is.
+/// The first place from `from` on for which `holds` is false, when it is true for all before that. It is mostly near, so the search starts
+/// there.
 fn beyond(from: usize, count: usize, holds: impl Fn(usize) -> bool) -> usize {
     let (mut low, mut step) = (from, 1);
     while low < count && holds((low + step - 1).min(count - 1)) {
         low = (low + step).min(count);
         step *= 2;
     }
-    let mut high = (low + step - 1).min(count);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if holds(middle) { low = middle + 1 } else { high = middle }
-    }
-    low
+    first(low..(low + step - 1).min(count), holds)
+}
+
+/// When an event ends, by its severity.
+fn ends(spans: &[Span], severities: &[u8], event: usize) -> Ends {
+    let mut ends = Ends::NONE;
+    ends.0[usize::from(severities[event])] = spans[event].end().max(NEVER + 1);
+    ends
 }

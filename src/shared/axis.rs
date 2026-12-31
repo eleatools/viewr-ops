@@ -51,7 +51,7 @@ const UNITS: [(i128, &str); 3] = [(1_000_000, "ms"), (1_000, "µs"), (1, "ns")];
 type Label<'a> = Rc<dyn Fn(i128, i128) -> String + 'a>;
 type Offset<'a> = Rc<dyn Fn(i128) -> i32 + 'a>;
 
-/// What the values along a view are, which says where its marks go and how they are written.
+/// What the values along a view are: a clock, elapsed time, positions or addresses. It decides where marks go and how values are written.
 ///
 /// ```
 /// use viewr_ops::Axis;
@@ -109,18 +109,17 @@ impl Step {
 }
 
 impl<'a> Axis<'a> {
-    /// Dates and times of day. Values are nanoseconds since the start of 1970 in UTC, so 0 is 1970-01-01 00:00:00 UTC, and moments
-    /// before it are below 0. That is what most systems and time libraries give.
+    /// Dates and times of day. Values are nanoseconds since 1970-01-01 00:00:00 UTC, below 0 for earlier ones.
     ///
     /// They are written in UTC unless there is an [`offset`](Self::offset), and the view says which it is.
     pub fn clock() -> Self {
         Self { kind: Kind::Clock(None), label: None }
     }
-    /// Time since a moment of your choice, such as the start of a recording. Values are nanoseconds, and 0 is that moment.
+    /// Time since a moment of your choice, such as the start of a recording, in nanoseconds.
     pub fn elapsed() -> Self {
         Self { kind: Kind::Elapsed, label: None }
     }
-    /// Places counted from 0, such as those of bytes in a file. This is what a view has unless told otherwise.
+    /// Places counted from 0, such as those of bytes in a file. This is the default of every view.
     pub fn positions() -> Self {
         Self::default()
     }
@@ -129,25 +128,25 @@ impl<'a> Axis<'a> {
         Self { kind: Kind::Addresses, label: None }
     }
 
-    /// Writes a [`clock`](Self::clock) in another zone than UTC. For a moment, in nanoseconds since the start of 1970 in UTC, `offset`
-    /// returns how many seconds the zone is ahead of UTC then: 3600 for UTC+1, below 0 to the west.
+    /// Writes a [`clock`](Self::clock) in another zone. `offset` is given a moment, in nanoseconds since 1970 in UTC, and returns how many
+    /// seconds the zone is ahead of UTC then: 3600 for UTC+1, below 0 to the west.
     ///
-    /// It is asked for each moment that is written, so the hour changes where daylight saving starts and ends. The view shows the
-    /// offset, such as “UTC+1”. Any time library can answer; this one is a zone without daylight saving:
+    /// It is asked for each moment that is written, so changes to and from daylight saving are right. Any time library can answer. A zone
+    /// without daylight saving needs none:
     ///
     /// ```
     /// let india = viewr_ops::Axis::clock().offset(|_moment| 5 * 3600 + 1800);
     /// ```
     ///
-    /// The other kinds of axis have no zone, and leave it out.
+    /// The view shows the offset, such as “UTC+1”. Other kinds of axis ignore it.
     pub fn offset(mut self, offset: impl Fn(i128) -> i32 + 'a) -> Self {
         if let Kind::Clock(zone) = &mut self.kind {
             *zone = Some(Rc::new(offset));
         }
         self
     }
-    /// Writes values in your own way. `label` is given a value, and how far apart the values around it are, which says how exact to be.
-    /// The marks stay where they are. A clock no longer says its zone by itself: that is for `label` to do.
+    /// Writes values in your own way. `label` is given a value and the distance between those around it, which says how exact to be. The
+    /// marks stay where they are, and a clock no longer shows its zone.
     pub fn label(mut self, label: impl Fn(i128, i128) -> String + 'a) -> Self {
         self.label = Some(Rc::new(label));
         self
@@ -170,7 +169,7 @@ impl<'a> Axis<'a> {
     pub(crate) fn caption(&self, span: Span, most: usize, dated: bool) -> Option<String> {
         let (Kind::Clock(_), None) = (&self.kind, &self.label) else { return None };
         let (first, last) = (self.ahead(span.start()), self.ahead(span.end().saturating_sub(1).max(span.start())));
-        let zone = if first == last { zone(first) } else { format!("{}, then {}", zone(first), zone(last)) };
+        let zone = if first == last { zone(first) } else { format!("{} → {}", zone(first), zone(last)) };
         let day = self.local(span.start()).div_euclid(DAY);
         Some(if !dated && self.step(apart(span, most)).length() < DAY { format!("{} {zone}", date(day)) } else { zone })
     }

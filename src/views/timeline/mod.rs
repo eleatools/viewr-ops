@@ -6,8 +6,11 @@ pub use events::Events;
 
 use super::Overrides;
 use crate::shared::{
-    Axis, Ruler, Scale, Span,
-    draw::{HAIRLINE, ROUNDEST, STATUSES, hatch, one_line, ring, row_height, scaled, small_font, status_mark, text_at, usable},
+    Axis, Ruler, Scale, Span, choose,
+    draw::{
+        self, HAIRLINE, ROUNDEST, STATUSES, free_height, hatch, one_line, row_height, scaled, small_font, status_mark, tell, text_at,
+        usable,
+    },
     scroll::{self, Extent},
     zoom::{self, Shown},
 };
@@ -16,10 +19,9 @@ use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{
-        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, UiKind, WidgetInfo,
+        Color32, CursorIcon, Id, Key, Modifiers, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo,
         epaint::CubicBezierShape, pos2, vec2,
     },
-    tooltip,
 };
 
 /// The height of a row and of what is on it, and the room above and below the rows of a lane.
@@ -31,7 +33,7 @@ const NAMES: f32 = 0.3;
 const BESIDE: f32 = 10.0;
 /// Events that start closer together than this are drawn as one mark.
 const APART: f32 = 4.0;
-/// Something that only happened is drawn this far from its middle to its edge, and at least so when others are near.
+/// The size of the mark of a moment, from its middle to its edge, and the least when others are near.
 const MOMENT: f32 = 5.0;
 const SMALLEST: f32 = 2.5;
 /// A bar is outlined and filled lightly from this width on, and has room for its label from this one on.
@@ -63,8 +65,7 @@ type Text<'a> = Option<Box<dyn Fn(usize) -> String + 'a>>;
 
 /// A row of a [`Timeline`], such as a host, a user or a source, with its events.
 ///
-/// An event has a key, by which your app knows it, such as its number in a database. Without a [`key`](Self::key) that is its place in
-/// the lane, which suits a timeline with a single one.
+/// By default, an event is known by its index in the lane. With more than one lane, give each a [`key`](Self::key).
 #[must_use = "a lane is drawn by a `Timeline`"]
 pub struct Lane<'a, K = usize> {
     name: String,
@@ -84,35 +85,35 @@ impl<'a> Lane<'a> {
 }
 
 impl<'a, K> Lane<'a, K> {
-    /// What your app knows each event by, given its place. The keys of all lanes should differ.
+    /// The key your app knows an event by, given its index. No two lanes should have the same one.
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> Lane<'a, L> {
         let Self { name, events, label, text, color, gaps, .. } = self;
         Lane { name, events, key: Box::new(key), label, text, color, gaps }
     }
-    /// What to write on each event, or beside it, where there is room. It is asked for only there.
+    /// The label of an event, drawn where there is room.
     pub fn label<S: Into<String>>(mut self, label: impl Fn(usize) -> S + 'a) -> Self {
         self.label = Some(Box::new(move |event| label(event).into()));
         self
     }
-    /// What else to say about an event under the pointer, after its label and when it was.
+    /// What else the tooltip of an event says, after its label and time.
     pub fn text<S: Into<String>>(mut self, text: impl Fn(usize) -> S + 'a) -> Self {
         self.text = Some(Box::new(move |event| text(event).into()));
         self
     }
-    /// The colour of its events, in place of the accent. Those with a status have the colour of that.
+    /// The colour of events without a status, in place of the accent.
     pub fn color(mut self, color: Color32) -> Self {
         self.color = Some(color);
         self
     }
-    /// Where nothing is known, such as while a source was switched off. That is hatched, so that it does not look as if nothing happened.
+    /// Where nothing is known, such as while a source was off. These are hatched, to tell them from times when nothing happened.
     pub fn gaps(mut self, gaps: &'a [Span]) -> Self {
         self.gaps = gaps;
         self
     }
 }
 
-/// An arrow from one event to the start of another that it led to, in a [`Timeline`]. It leaves from the end of the first, or from its
-/// middle when that still goes on.
+/// An arrow in a [`Timeline`], from the end of one event to the start of another that it led to. It leaves from the middle of an event that
+/// still goes on by then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Link {
     from: (usize, usize),
@@ -120,7 +121,7 @@ pub struct Link {
 }
 
 impl Link {
-    /// From one event to another. Each is given by the place of its lane and its place in that lane, both from 0.
+    /// From one event to another, each as the index of its lane and its index in that lane.
     pub fn new(from: (usize, usize), to: (usize, usize)) -> Self {
         Self { from, to }
     }
@@ -130,7 +131,7 @@ impl Link {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TimelineResponse<K> {
-    /// The user zoomed or moved, so that another range is shown.
+    /// Another range is shown, as the user zoomed or moved, or as your app chose an event that was out of view.
     pub moved: bool,
     /// The user chose another event, or none.
     pub selected: bool,
@@ -138,7 +139,7 @@ pub struct TimelineResponse<K> {
     pub opened: Option<K>,
 }
 
-/// Events in lanes: what happened, when, for how long, and what led to what.
+/// Events in lanes, such as one for each host, user or source: when each happened, for how long, and what it led to.
 ///
 /// ```
 /// # struct Login { id: u64, user: String }
@@ -153,20 +154,21 @@ pub struct TimelineResponse<K> {
 /// # }
 /// ```
 ///
-/// Your app makes the [`Events`] of a lane once, and after that a million of them are as quick to draw as a hundred.
+/// Your app makes the [`Events`] of a lane once. A million of them then draw as quickly as a hundred.
 ///
 /// # What is drawn
 ///
-/// An event that lasted is a bar, and one that only happened is a mark. Those with a status have its colour, and a warning and an error
-/// a shape of their own. Events too close together to tell apart are drawn as one mark with a line above it. It has the status of the most
-/// serious one, so an error is seen however far out you zoom, and says how many there are.
+/// An event with a duration is a bar, and one without is a mark. Those with a status have its colour, and warnings and errors also a shape
+/// of their own. Events too close together to tell apart share a mark with a line above it, which has the most serious status among them
+/// and says how many there are, so an error is seen at any zoom.
 ///
 /// # Moving around
 ///
-/// Dragging moves along, and Ctrl and the wheel, or two fingers, zoom. A click chooses an event, and one beside them chooses none. A
-/// double-click opens an event, zooms in on several that share a mark, and beside them shows everything. With the keyboard, the left
-/// and right arrows move, plus and minus zoom, Home shows everything, the up and down arrows choose the event before or after in the
-/// same lane, and Enter opens it.
+/// Drag to move, and click to choose an event. A double-click opens an event, zooms in on a shared mark, and shows everything when it is
+/// beside them. Ctrl and the wheel, or two fingers, zoom.
+///
+/// Keys: left and right move, plus and minus zoom, Home shows everything, up and down choose the event before or after in the same lane,
+/// and Enter opens it.
 #[must_use = "nothing is drawn without `show`"]
 pub struct Timeline<'a, K = usize> {
     lanes: &'a [Lane<'a, K>],
@@ -215,8 +217,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.axis = axis;
         self
     }
-    /// All there is to show. Without it, that is from the first event to the last. Give it to views that share a range, so that everything
-    /// is the same in each.
+    /// All there is to show. By default, that is from the first event to the last. Views that share a range need the same one.
     pub fn whole(mut self, whole: impl Into<Span>) -> Self {
         self.whole = Some(whole.into());
         self
@@ -226,7 +227,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.range = Some(range);
         self
     }
-    /// Lets the user choose an event. Your app keeps its key.
+    /// Lets the user choose an event. Your app keeps its key. The range moves to one that your app chooses.
     pub fn select(mut self, selected: &'a mut Option<K>) -> Self {
         self.selected = Some(selected);
         self
@@ -236,13 +237,13 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.links = links;
         self
     }
-    /// The width of the names at the left, so that views above each other line up. Without it, that is what the names need.
+    /// The width of the names at the left, to line up views above each other. By default, it is what they need.
     pub fn side(mut self, width: f32) -> Self {
         self.side = usable(width);
         self
     }
-    /// The most height it takes, with its axis. More lanes than fit are scrolled. Without it, that is the height there is, or that of all
-    /// its lanes inside something that scrolls already.
+    /// The most height, axis included. Lanes that do not fit are scrolled. By default, it fits what is there, or all lanes inside a scroll
+    /// area.
     pub fn height(mut self, height: f32) -> Self {
         self.height = usable(height);
         self
@@ -252,7 +253,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.empty = text.into();
         self
     }
-    /// What it shows, for screen readers.
+    /// A name for screen readers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -274,8 +275,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         }
         let all = tops[self.lanes.len()].max(row + 2.0 * pad);
         let ruler = Ruler::height(ui, t);
-        let scrolls = || ui.stack().iter().any(|s| s.kind() == Some(UiKind::ScrollArea));
-        let most = self.height.or_else(|| if scrolls() { None } else { usable(ui.available_height()) }).unwrap_or(f32::INFINITY);
+        let most = self.height.or_else(|| free_height(ui)).unwrap_or(f32::INFINITY);
         let height = all.min((most - ruler).max(row + 2.0 * pad));
         let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, 4.0 * LABELLED));
         let (_, outer) = ui.allocate_space(vec2(width, height + ruler));
@@ -298,7 +298,8 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let extent = Extent { all: all.into(), seen: height.into(), unit: 1.0 };
         let mut top: f64 = ui.data(|d| d.get_temp(id.with("top"))).unwrap_or_default();
         let known = id.with("known");
-        let mut bring = chosen != ui.data(|d| d.get_temp(known)).unwrap_or_default();
+        // Compared by key, as places change when others come and go.
+        let mut bring = chosen.is_some() && chosen.map(|at| self.key(at)) != ui.data(|d| d.get_temp(known)).unwrap_or_default();
         if r.has_focus() {
             let (steps, open) = ui.input_mut(|i| {
                 let mut count = |key| i.count_and_consume_key(Modifiers::NONE, key) as i32;
@@ -311,21 +312,21 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
                 let beside = |(lane, event): (usize, usize)| Some((lane, self.lanes[lane].events.beside(event, steps > 0)?));
                 if let Some(at) = chosen.map_or_else(first, beside) {
                     (chosen, bring) = (Some(at), true);
-                    out.selected |= self.choose(chosen);
-                    // It is shown, wherever that is.
-                    let (now, event) = (scale(shown.range).span, self.span(at));
-                    if !now.contains(event.start()) {
-                        let start = event.start().saturating_sub_unsigned(now.len() / 2);
-                        out.moved |= shown.set(ui, zoom::moved(now, start, whole));
-                    }
+                    out.selected |= choose(Some(self.key(at)), &mut self.selected);
                 }
             }
             if open {
                 out.opened = chosen.map(|at| self.key(at));
             }
         }
-        if let (Some((lane, _)), true) = (chosen, bring) {
-            scroll::reveal(&mut top, extent, tops[lane].into(), tops[lane + 1].into());
+        if let (Some(at), true) = (chosen, bring) {
+            scroll::reveal(&mut top, extent, tops[at.0].into(), tops[at.0 + 1].into());
+            let (now, event) = (scale(shown.range).span, self.span(at));
+            let seen = now.contains(event.start()) || (event.start() < now.end() && event.end() > now.start());
+            if !seen {
+                let start = event.start().saturating_sub_unsigned(now.len() / 2);
+                out.moved |= shown.set(ui, zoom::moved(now, start, whole));
+            }
         }
         let beside = Rect::from_min_max(pos2(plot.right(), plot.top()), pos2(outer.right(), plot.bottom()));
         scroll::scroll(ui, t, id, (Rect::from_min_max(outer.min, plot.max), beside), extent, &mut top);
@@ -337,7 +338,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             WidgetInfo::labeled(Role::Canvas, ui.is_enabled(), format!("{} {}{event}", self.name, self.axis.describe(scale.span)))
         });
         if !ui.is_rect_visible(outer) {
-            ui.data_mut(|d| d.insert_temp(known, chosen));
+            ui.data_mut(|d| d.insert_temp(known, chosen.map(|at| self.key(at))));
             return out;
         }
 
@@ -386,13 +387,10 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             marks
         };
         ruler.draw(ui, t, plot.bottom());
-        if self.lanes.is_empty() && !self.empty.is_empty() {
-            let text = one_line(ui, &self.empty, t.text_font(), p.muted, plot.width());
-            ui.painter().galley(plot.center() - text.size() / 2.0, text, p.muted);
+        if self.lanes.is_empty() {
+            draw::nothing(ui, t, plot, &self.empty);
         }
-        if r.has_focus() {
-            ui.painter().add(t.surface(plot, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, ring(t)));
-        }
+        draw::focus(ui, t, &r, plot);
 
         // The most serious one that the pointer is on.
         let under = |at: Pos2| marks.iter().rev().find(|m| m.rect.expand(scaled(t, REACH)).contains(at));
@@ -416,16 +414,16 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
                 }
             }
             if self.selected.is_some() {
-                out.selected |= self.choose(at);
+                out.selected |= choose(at.map(|at| self.key(at)), &mut self.selected);
                 chosen = at;
             }
         }
-        ui.data_mut(|d| d.insert_temp(known, chosen));
+        ui.data_mut(|d| d.insert_temp(known, chosen.map(|at| self.key(at))));
         if let Some(mark) = r.hover_pos().filter(|_| !r.dragged()).and_then(under) {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             let mut here = r.clone();
             here.interact_rect = mark.rect.intersect(plot);
-            tooltip(ui, &here, self.tell(mark, scale));
+            tell(ui, &here, &self.tell(mark, scale));
         } else if r.dragged() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
@@ -453,17 +451,8 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         self.lanes[lane].events.span(event).unwrap_or(Span::moment(0))
     }
 
-    /// Chooses an event, or none. Returns whether that is another one.
-    fn choose(&mut self, at: Option<(usize, usize)>) -> bool {
-        let key = at.map(|at| self.key(at));
-        let Some(selected) = &mut self.selected else { return false };
-        let other = **selected != key;
-        **selected = key;
-        other
-    }
-
-    /// The lane and place of the event with this key. One that was found is quick to find again while it stays there. One that is missing
-    /// is looked for everywhere each time, as it can come back at any place.
+    /// The lane and place of the event with this key. The last place is tried first; a missing one is looked for everywhere, as it can
+    /// come back anywhere.
     fn find(&self, ui: &Ui, id: Id, key: K) -> Option<(usize, usize)> {
         let id = id.with("place");
         let there = |(lane, event): (usize, usize)| self.lanes.get(lane).is_some_and(|l| event < l.events.len() && (l.key)(event) == key);
@@ -535,7 +524,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         } else if rect.width() < scaled(t, WIDE) {
             painter.rect_filled(rect, 0.0, color);
         } else {
-            // No longer than needed, as the corners of one that goes far beyond the edges are not seen.
+            // Cut near the edges, where its corners are not seen.
             let shape = rect.intersect(seen.expand(scaled(t, 2.0 * ROW)));
             let fill = color.lerp_to_gamma(p.panel, INSIDE);
             painter.add(t.surface(shape, t.style.corner.min(ROUNDEST), fill, Stroke::new(HAIRLINE, color)));
@@ -584,9 +573,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let (lane, span) = (&self.lanes[at.0], self.span(at));
         let label = lane.label.as_ref().map(|label| label(at.1) + "\n").unwrap_or_default();
         if span.is_empty() {
-            // As exact as can be seen.
-            let exact = i128::try_from(scale.span.len() / (scale.right - scale.left).max(1.0) as u128).unwrap_or(i128::MAX);
-            format!("{label}{}", self.axis.moment(span.start(), 10_i128.pow(exact.max(1).ilog10())))
+            format!("{label}{}", self.axis.moment(span.start(), scale.exact()))
         } else {
             format!("{label}{} ({})", self.axis.describe(span), self.axis.length(span))
         }

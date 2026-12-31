@@ -1,4 +1,4 @@
-//! A live system: how busy it is, what runs on it, and what its services say. All of it is made up.
+//! A monitoring dashboard: load, processes and messages of a live system. All data is made up.
 //!
 //!     cargo run --example metrics
 

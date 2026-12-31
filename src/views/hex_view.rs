@@ -3,7 +3,7 @@
 use super::Overrides;
 use crate::shared::{
     DataColors, Span,
-    draw::{HAIRLINE, ROUNDEST, mono_font, one_line, ring, row_height, scaled, small_font, usable},
+    draw::{self, HAIRLINE, free_height, mono_font, one_line, row_height, scaled, small_font, tell, usable},
     grouped,
     scroll::{self, Extent},
 };
@@ -12,11 +12,10 @@ use viewr::{
     Theme,
     egui::{
         Color32, CursorIcon, Event, EventFilter, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense, Ui, UiBuilder,
-        UiKind, WidgetInfo, pos2,
+        WidgetInfo, pos2,
         text::{LayoutJob, TextFormat},
         vec2,
     },
-    tooltip,
 };
 
 /// How many bytes a row can have when that goes by the width, and the most it has at all.
@@ -66,7 +65,7 @@ impl Region {
     }
 }
 
-/// The bytes of a file, of memory or of a packet, in hexadecimal and as text.
+/// A hex viewer for files, memory and packets, with named regions.
 ///
 /// ```
 /// # struct App { packet: Vec<u8>, chosen: Option<viewr_ops::Span> }
@@ -79,14 +78,15 @@ impl Region {
 /// # }
 /// ```
 ///
-/// Only the bytes on the screen are asked for, so it shows a file or the memory of a process of any size, up to 2⁵⁶ bytes from the
-/// [`start`](HexView::start). Those that cannot be read are given as `None`, and shown as such.
+/// Only the bytes on the screen are read, so there can be up to 2⁵⁶ of them from the [`start`](HexView::start). Give those that cannot be
+/// read as `None`.
 ///
 /// # Choosing bytes
 ///
-/// Dragging chooses bytes, and Shift extends that to where you click. A double-click chooses a whole region, and so does a click on its
-/// name. With the keyboard, the arrows move, with Shift they extend, Page Up, Page Down, Home and End go further, and Ctrl+A chooses
-/// everything. Ctrl+C copies the bytes in hexadecimal, a million at most.
+/// Drag to choose bytes, extend that with Shift and a click, and double-click a region, or click its name, to choose all of it.
+///
+/// Keys: the arrows, Page Up, Page Down, Home and End move, and extend with Shift. Ctrl+A chooses everything, and Ctrl+C copies in
+/// hexadecimal, a million bytes at most.
 #[must_use = "nothing is drawn without `show`"]
 pub struct HexView<'a> {
     len: u64,
@@ -154,7 +154,7 @@ impl Layout {
 }
 
 impl<'a> HexView<'a> {
-    /// This many bytes. `byte` gives one by its place from 0: a `u8`, or an `Option<u8>` that is `None` for one that cannot be read.
+    /// This many bytes. `byte` gives one by its index: a `u8`, or an `Option<u8>` that is `None` when it cannot be read.
     pub fn new<B: Into<Option<u8>>>(len: u64, byte: impl Fn(u64) -> B + 'a) -> Self {
         Self {
             len: len.min(LONGEST),
@@ -174,22 +174,22 @@ impl<'a> HexView<'a> {
         self.start = address;
         self
     }
-    /// Parts with a name, which are coloured. Where they overlap, the later one is on top, so give a part after what it is in.
+    /// Named parts, which are coloured. Where they overlap, the later one is on top, so give a part after what it is in.
     pub fn regions(mut self, regions: &'a [Region]) -> Self {
         self.regions = regions;
         self
     }
-    /// Lets the user choose bytes. Your app keeps their addresses. What it chooses itself is brought into view.
+    /// Lets the user choose bytes. Your app keeps their addresses. A choice of your app is brought into view.
     pub fn select(mut self, selected: &'a mut Option<Span>) -> Self {
         self.selected = Some(selected);
         self
     }
-    /// How many bytes a row has, 64 at most. Without it, that is 8, 16 or 32, whichever fits.
+    /// How many bytes a row has, 64 at most. By default 8, 16 or 32, whichever fits.
     pub fn per_row(mut self, bytes: u64) -> Self {
         self.per_row = Some(bytes.clamp(1, WIDEST));
         self
     }
-    /// The most height it takes. Without it, that is the height there is, or sixteen rows inside something that scrolls already.
+    /// The most height. By default, it fits what is there, or sixteen rows inside a scroll area.
     pub fn height(mut self, height: f32) -> Self {
         self.height = usable(height);
         self
@@ -199,7 +199,7 @@ impl<'a> HexView<'a> {
         self.empty = text.into();
         self
     }
-    /// What it shows, for screen readers.
+    /// A name for screen readers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -247,9 +247,7 @@ impl<'a> HexView<'a> {
         let per_row = self.per_row.unwrap_or_else(fits);
         let rows = self.len.div_ceil(per_row);
 
-        let scrolls = ui.stack().iter().any(|s| s.kind() == Some(UiKind::ScrollArea));
-        let room = if scrolls { None } else { usable(ui.available_height()) };
-        let most = self.height.or(room).unwrap_or(ROWS * row).max(row);
+        let most = self.height.or_else(|| free_height(ui)).unwrap_or(ROWS * row).max(row);
         let height = (rows.max(1) as f64 * f64::from(row)).min(most.into()) as f32;
         let (_, outer) = ui.allocate_space(vec2(width, height));
         let extent = Extent { all: rows as f64, seen: f64::from(height / row), unit: row };
@@ -312,20 +310,17 @@ impl<'a> HexView<'a> {
 
         let chosen = held.map(|h| (h.from.min(h.to), h.from.max(h.to)));
         self.rows(ui, t, &l, rows, digits, chosen);
-        if self.len == 0 && !self.empty.is_empty() {
-            let text = one_line(ui, &self.empty, t.text_font(), p.muted, width);
-            ui.painter().galley(outer.center() - text.size() / 2.0, text, p.muted);
+        if self.len == 0 {
+            draw::nothing(ui, t, outer, &self.empty);
         }
-        if r.has_focus() {
-            ui.painter().add(t.surface(body, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, ring(t)));
-        }
+        draw::focus(ui, t, &r, body);
         let below = |at: Pos2| l.top + f64::from((at.y - body.top()) / row) < rows as f64;
         if let Some(at) = r.hover_pos().filter(|at| !r.dragged() && self.len > 0 && l.on_bytes(*at) && below(*at)) {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
             let place = l.at(at, self.len);
             let mut here = r.clone();
             here.interact_rect = Rect::from_min_size(pos2(at.x, l.y(place / per_row)), vec2(1.0, row));
-            tooltip(ui, &here, self.say(place, place));
+            tell(ui, &here, &self.say(place, place));
         }
         r
     }
@@ -455,7 +450,7 @@ impl<'a> HexView<'a> {
             let line = Rect::from_x_y_ranges(l.body.x_range(), top..=top + l.row);
             let regions: Vec<_> = (0..count).map(|c| self.region(from + c)).collect();
 
-            // What is behind the bytes: each run of the same region at once, tinted like it or, when chosen, like the accent.
+            // The background: each run of one region at once, in its tint or, when chosen, in that of the accent.
             let look = |column: u64| {
                 let place = from + column;
                 (regions[column as usize], chosen.is_some_and(|(a, b)| (a..=b).contains(&place)))
@@ -490,7 +485,7 @@ impl<'a> HexView<'a> {
             let (mut bytes, mut text) = (LayoutJob::default(), LayoutJob::default());
             for column in 0..count {
                 let byte = (self.byte)(from + column);
-                // Zeros and what is no text step back, as they say the least.
+                // Zeros and bytes that are no text are fainter.
                 let quiet = |quiet: bool| format(if quiet { p.muted } else { p.text });
                 bytes.append(&hex(byte), 0.0, quiet(byte.is_none_or(|b| b == 0)));
                 bytes.append(if (column + 1) % GROUP == 0 { "  " } else { " " }, 0.0, format(p.text));

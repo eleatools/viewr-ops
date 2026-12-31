@@ -1,4 +1,4 @@
-//! Finds places for nodes: linked ones close together, and all of them apart.
+//! The layout of a graph: linked nodes close together, and all of them apart.
 
 use std::{
     collections::HashMap,
@@ -24,7 +24,7 @@ const GOLDEN: f32 = 2.399_963_2;
 /// The places of the nodes of a graph, kept from frame to frame.
 #[derive(Debug)]
 pub(super) struct Places<K> {
-    /// By what the app knows them by, so that they stay when others come and go.
+    /// By key, so that they stay when others come and go.
     known: HashMap<K, usize>,
     pub at: Vec<Pos2>,
     /// The user put it there.
@@ -41,7 +41,7 @@ impl<K> Default for Places<K> {
 }
 
 impl<K: Hash + Eq + Clone> Places<K> {
-    /// Takes over the nodes and links as they are now, and works on their places. Returns whether there is more to do.
+    /// Takes over the current nodes and links, and works on their places. Returns whether there is more to do.
     pub fn update(&mut self, keys: Vec<K>, links: &[(usize, usize)]) -> bool {
         // The same numbers in every run, unlike those of a `HashMap`.
         let mut hasher = std::hash::DefaultHasher::new();

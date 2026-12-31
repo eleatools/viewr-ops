@@ -71,3 +71,32 @@ fn only_the_cells_in_view_are_asked_for_when_the_ends_are_given() {
     frame(&ctx, 0.0, vec![], |ui| _ = Matrix::new(1_000_000, 1_000_000, amount).between(0.0, 2.0).height(300.0).show(ui));
     assert!((1..3000).contains(&asked.get()), "{}", asked.get());
 }
+
+#[test]
+fn names_far_down_have_the_room_they_need() {
+    let ctx = with(Theme::default());
+    let mut chosen = Some((990, 0));
+    let mut shapes = Vec::new();
+    for i in 0..3 {
+        shapes = frame(&ctx, f64::from(i), vec![], |ui| {
+            let matrix = Matrix::new(1000, 3, |a, b| a + b).rows(|row| if row < 500 { "a" } else { "a much longer name" });
+            _ = matrix.select(&mut chosen).height(200.0).show(ui);
+        });
+    }
+    let cut: Vec<_> = shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(&t.galley) } else { None }).collect();
+    assert!(cut.iter().any(|g| g.text().starts_with("a much")) && cut.iter().all(|g| !g.elided));
+}
+
+#[test]
+fn the_keyboard_is_seen_also_when_a_cell_is_chosen() {
+    let ctx = with(Theme::default());
+    let mut chosen = Some((1, 1));
+    let mut ringed = |time: f64, input: Vec<Event>| {
+        let shapes = frame(&ctx, time, input, |ui| _ = Matrix::new(3, 3, |a, b| a + b).select(&mut chosen).show(ui));
+        any_rect(&shapes, |r| r.stroke == crate::shared::draw::ring(&Theme::default()))
+    };
+    ringed(0.0, vec![]);
+    assert!(!ringed(1.0, vec![]));
+    ringed(2.0, key(Key::Tab, Modifiers::NONE));
+    assert!(ringed(3.0, vec![]));
+}

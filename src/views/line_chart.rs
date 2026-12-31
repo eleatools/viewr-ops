@@ -1,10 +1,10 @@
-//! Lines of values, along time or positions.
+//! Metrics as lines, along time or positions.
 
 use super::Overrides;
 use crate::shared::{
     Axis, DataColors, Fold, Levels, Ruler, Scale, Span,
-    draw::{HAIRLINE, ROUNDEST, one_line, ring, row_height, scaled, small_font, text_at, usable},
-    number,
+    draw::{self, HAIRLINE, one_line, row_height, scaled, small_font, text_at, usable},
+    first, number,
     zoom::{self, Shown},
 };
 use std::sync::Arc;
@@ -34,14 +34,13 @@ const DASH_GAP: f32 = 4.0;
 /// How strong the line at the pointer is.
 const POINTER: f32 = 0.6;
 
-/// The lowest and the highest values in every part of a long [`Line`], worked out once. With them, a line of millions of values is as quick
-/// to draw as a short one. Your app keeps this beside the values, and makes it anew when they change; it can [`push`](Self::push) those
-/// that are added at the end.
+/// The lowest and highest values in every part of a long [`Line`], worked out once, so that millions of values draw as quickly as a few.
+/// Keep it beside the values, [`push`](Self::push) those added at the end, and make it anew after any other change.
 #[derive(Debug, Clone, Default)]
 pub struct Extremes(Levels<Range>);
 
 impl Extremes {
-    /// The extremes of this many values, given by their place from 0.
+    /// The extremes of this many values, given by their index.
     pub fn new(count: usize, value: impl Fn(usize) -> f64) -> Self {
         let mut out = Self::default();
         (0..count).for_each(|i| out.push(value(i)));
@@ -97,8 +96,8 @@ pub struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    /// A line through this many values. `point` gives where one is, such as when it was measured, and the value itself, by its place from 0.
-    /// They are in order, from the first to the last. A value that is not a number is missing, and breaks the line.
+    /// A line through this many values, in order. `point` gives the time or position of one and its value, by its index. A value that is
+    /// not a number is missing, and breaks the line.
     pub fn new(name: impl Into<String>, count: usize, point: impl Fn(usize) -> (i128, f64) + 'a) -> Self {
         Self { name: name.into(), count, point: Box::new(point), color: None, gap: None, extremes: None }
     }
@@ -107,12 +106,12 @@ impl<'a> Line<'a> {
         self.color = Some(color);
         self
     }
-    /// Breaks the line where two values are further apart than this, so that it does not look as if something was measured between them.
+    /// Breaks the line where two values are further apart than this, so that a gap in the data is seen.
     pub fn gap(mut self, longest: u128) -> Self {
         self.gap = Some(longest);
         self
     }
-    /// What makes a very long line quick to draw. Values that were added since are looked at one by one.
+    /// Makes a very long line quick to draw. Values added since are looked at one by one.
     pub fn extremes(mut self, extremes: &'a Extremes) -> Self {
         self.extremes = Some(extremes);
         self
@@ -127,12 +126,7 @@ impl<'a> Line<'a> {
 
     /// The first value from one place up to another for which this no longer holds.
     fn first(&self, from: usize, to: usize, holds: impl Fn(i128) -> bool) -> usize {
-        let (mut low, mut high) = (from, to);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if holds(self.at(middle)) { low = middle + 1 } else { high = middle }
-        }
-        low
+        first(from..to, |i| holds(self.at(i)))
     }
 
     /// The lowest and the highest from one place up to another.
@@ -142,7 +136,7 @@ impl<'a> Line<'a> {
         (known..to).fold(folded, |all, i| all.with(Range::of(self.value(i))))
     }
 
-    /// The places of the values in a span, with one more at either side, where the line comes from and goes to.
+    /// The places of the values in a span, and one more at either side for the line to come from and go to.
     fn seen(&self, span: Span) -> (usize, usize) {
         let from = self.first(0, self.count, |at| at < span.start());
         let to = self.first(from, self.count, |at| at <= span.end());
@@ -192,7 +186,7 @@ pub struct LineChartResponse {
     pub hovered: Option<i128>,
 }
 
-/// Values over time, such as how busy a system is, with the levels they should stay below.
+/// Metrics over time, such as CPU load or traffic, with the thresholds they should stay below.
 ///
 /// ```
 /// # struct App { cpu: Vec<(i128, f64)>, shown: Option<viewr_ops::Span> }
@@ -207,14 +201,14 @@ pub struct LineChartResponse {
 /// # }
 /// ```
 ///
-/// Where several values share a pixel, the line covers all from the lowest to the highest, so that a short peak is seen however far out
-/// you zoom. A chart has one scale: values of different kinds, such as percent and bytes, go in charts of their own, which can share a
-/// range.
+/// Where values share a pixel, the line covers their lowest to highest, so a short peak is seen at any zoom. A chart has one scale: put
+/// values of different kinds, such as percent and bytes, in charts of their own that share a range.
 ///
 /// # Moving around
 ///
-/// Dragging moves along, and Ctrl and the wheel, or two fingers, zoom. A click chooses a moment, and a double-click shows everything. With
-/// the keyboard, the left and right arrows move, plus and minus zoom, and Home shows everything.
+/// Drag to move, click to choose a moment, and double-click to show everything. Ctrl and the wheel, or two fingers, zoom.
+///
+/// Keys: left and right move, plus and minus zoom, Home shows everything.
 #[must_use = "nothing is drawn without `show`"]
 pub struct LineChart<'a> {
     lines: &'a [Line<'a>],
@@ -263,8 +257,7 @@ impl<'a> LineChart<'a> {
         self.thresholds = thresholds;
         self
     }
-    /// All there is to show. Without it, that is from the first value to the last. Give it to views that share a range, so that everything
-    /// is the same in each.
+    /// All there is to show. By default, that is from the first value to the last. Views that share a range need the same one.
     pub fn whole(mut self, whole: impl Into<Span>) -> Self {
         self.whole = Some(whole.into());
         self
@@ -274,12 +267,12 @@ impl<'a> LineChart<'a> {
         self.range = Some(range);
         self
     }
-    /// Lets the user choose a moment, and marks the one chosen, or one that your app chose.
+    /// Lets the user choose a moment, and marks the chosen one. The range stays as it is, also when your app chooses one outside it.
     pub fn select(mut self, selected: &'a mut Option<i128>) -> Self {
         self.selected = Some(selected);
         self
     }
-    /// Shows the values from `low` to `high`, such as 0 to 100 for percent. Without it, that is what is needed for those in view.
+    /// Shows the values from `low` to `high`, such as 0 to 100 for percent. By default, the scale fits those in view.
     pub fn between(mut self, low: f64, high: f64) -> Self {
         self.between = Some((low, high));
         self
@@ -289,7 +282,7 @@ impl<'a> LineChart<'a> {
         self.values = Some(Box::new(write));
         self
     }
-    /// The width of the values at the left, so that views above each other line up. Without it, that is what the values need.
+    /// The width of the values at the left, to line up views above each other. By default, it is what they need.
     pub fn side(mut self, width: f32) -> Self {
         self.side = usable(width);
         self
@@ -304,7 +297,7 @@ impl<'a> LineChart<'a> {
         self.empty = text.into();
         self
     }
-    /// What it shows, for screen readers.
+    /// A name for screen readers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -324,7 +317,7 @@ impl<'a> LineChart<'a> {
         let width = usable(ui.available_width()).unwrap_or(0.0).max(scaled(t, NARROWEST));
         let (_, outer) = ui.allocate_space(vec2(width, above + height + below));
 
-        // How wide the values at the side are depends on what is in view, and that is known from the range before the user moves it.
+        // The width of the values depends on what is in view, so it is taken from the range before the user moves it.
         let whole = self.all();
         let mut shown = Shown::new(ui, id, self.range.take());
         let range = self.fitted(shown.range.unwrap_or(whole));
@@ -421,32 +414,28 @@ impl<'a> LineChart<'a> {
                 }
             }
         }
-        self.names(ui, t, outer.with_max_y(outer.top() + above), told, scale, &color);
+        // To a hundredth of what is in view.
+        let step = 10_f64.powf(((range.high - range.low) / 100.0).log10().floor());
+        self.names(ui, t, outer.with_max_y(outer.top() + above), told, (scale, step), &color);
         ruler.draw(ui, t, plot.bottom());
-        if self.lines.iter().all(|l| l.count == 0) && !self.empty.is_empty() {
-            let text = one_line(ui, &self.empty, t.text_font(), p.muted, plot.width());
-            ui.painter().galley(plot.center() - text.size() / 2.0, text, p.muted);
+        if self.lines.iter().all(|l| l.count == 0) {
+            draw::nothing(ui, t, plot, &self.empty);
         }
-        if r.has_focus() {
-            ui.painter().add(t.surface(plot, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, ring(t)));
-        }
+        draw::focus(ui, t, &r, plot);
         out
     }
 
-    /// The names of the lines with their values: those at a moment, or the last ones.
-    fn names(&self, ui: &Ui, t: &Theme, row: Rect, at: Option<i128>, scale: Scale, color: &dyn Fn(usize) -> Color32) {
+    /// The names of the lines with their values, to this step: those at a moment, or the last ones.
+    fn names(&self, ui: &Ui, t: &Theme, row: Rect, at: Option<i128>, (scale, step): (Scale, f64), color: &dyn Fn(usize) -> Color32) {
         let (p, small, middle) = (&t.palette, small_font(t), row.top() + row_height(ui, &small_font(t)) / 2.0);
         let mut right = row.right();
-        // When it is belongs at the end, where it does not push the names around.
+        // The time goes at the end, where it does not push the names around.
         if let Some(at) = at {
-            let exact = i128::try_from(scale.span.len() / (scale.right - scale.left).max(1.0) as u128).unwrap_or(i128::MAX);
-            let text = self.axis.moment(at, 10_i128.pow(exact.max(1).ilog10()));
-            let text = one_line(ui, &text, small.clone(), p.muted, row.width() / 2.0);
+            let text = one_line(ui, &self.axis.moment(at, scale.exact()), small.clone(), p.muted, row.width() / 2.0);
             right -= text.size().x;
             ui.painter().galley(pos2(right, row.top()), text, p.muted);
             right -= scaled(t, BETWEEN);
         }
-        let step = self.exact(scale.span);
         let mut left = scale.left;
         for (i, line) in self.lines.iter().enumerate() {
             let swatch = scaled(t, SWATCH);
@@ -510,12 +499,6 @@ impl<'a> LineChart<'a> {
         }
     }
 
-    /// How exact values in a span are said: to a hundredth of what is in view.
-    fn exact(&self, span: Span) -> f64 {
-        let range = self.fitted(span);
-        10_f64.powf(((range.high - range.low) / 100.0).log10().floor())
-    }
-
     fn write(&self, value: f64, step: f64) -> String {
         self.values.as_ref().map_or_else(|| number(value, step), |write| write(value))
     }
@@ -539,7 +522,7 @@ fn marks(range: Range, most: f32) -> Vec<(f64, f64)> {
     out
 }
 
-/// Draws a line, through each value where they are far apart, and otherwise from the lowest to the highest in each column of pixels.
+/// Draws a line: through each value where they are far apart, otherwise from the lowest to the highest in each column of pixels.
 fn draw_line(ui: &Ui, t: &Theme, line: &Line<'_>, scale: Scale, y: &dyn Fn(f64) -> f32, color: Color32) {
     let (from, to) = line.seen(scale.span);
     let columns = ((scale.right - scale.left) * ui.pixels_per_point()).max(1.0) as usize;

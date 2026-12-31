@@ -1,14 +1,31 @@
 # viewr-ops
 
-viewr-ops is a set of views for [egui](https://github.com/emilk/egui), the Rust GUI library, that show what happened, when, and what was involved. They are drawn in the themes of [viewr](https://github.com/eleatools/viewr), and look at home beside its components.
+viewr-ops is a set of [egui](https://github.com/emilk/egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident analysis, packet and file inspectors, and debuggers.
+
+It has timelines, metric charts, live logs, process trees, hex views, heat maps and network graphs. They handle millions of events, work together, and follow the themes of [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
 
 ```rust
-// How much happened when. Dragging on it chooses a range, which your app keeps.
-let bar = ActivityBar::new(recorded, counts.len(), |i| counts[i])
-    .axis(Axis::clock())
-    .range(&mut shown)
-    .show(ui);
+// An overview of a whole log. Dragging on it chooses the range that the timeline shows.
+ActivityBar::new(recorded, counts.len(), |i| counts[i]).axis(Axis::clock()).range(&mut shown).show(ui);
+Timeline::new(&lanes).axis(Axis::clock()).range(&mut shown).select(&mut chosen).show(ui);
 ```
+
+## Views
+
+| View | Shows | For example |
+|---|---|---|
+| `ActivityBar` | An overview to choose a range on | Events per minute over a day |
+| `Timeline` | Events in lanes, with arrows for what led to what | Logins, sessions and processes |
+| `LineChart` | Metrics with thresholds and gaps | CPU load, traffic |
+| `Stream` | A live log that follows the newest line | Messages of services |
+| `TreeTable` | A table of nested rows | A process tree, the fields of a packet |
+| `HexView` | Bytes with named regions | A file, memory, a packet |
+| `Matrix` | A heat map by row and column | Failed logins by day and hour |
+| `Graph` | Nodes and the links between them | Which host talks to which |
+
+Errors and short peaks stay visible at any zoom, also when thousands of events share a pixel.
+
+`DataColors` gives colours for series and amounts that suit the theme.
 
 ## Getting started
 
@@ -21,36 +38,17 @@ viewr = "0.2"
 viewr-ops = "0.1"
 ```
 
-- **Your app keeps the data.** A view is given a count and a function that returns what is at a place. It only draws: it does not collect, read or work out anything.
-- **Ranges are whole numbers,** exact to the nanosecond and to the last address of 64 bits. An `Axis` says what they are: a clock, time that has passed, positions or addresses.
-- **Your app keeps the range that is shown,** and can set it at any time. The response tells when the user changed it.
+- **Your app keeps the data.** A view takes a count and a function that returns the item at an index. It only draws: collecting and parsing are up to your app.
+- **Your app keeps the range and the selection.** Views that are given the same ones move together and show the same choice.
+- **An `Axis` says what values are:** a clock, elapsed time, positions or addresses. They are whole numbers, exact to the nanosecond and to the last 64-bit address.
 
-## Views
+## Large data
 
-- **`ActivityBar`**: how much happened when, as a thin strip to choose a range on.
-- **`Timeline`**: events in lanes, as bars and marks, with arrows for what led to what. Events that share a pixel are drawn as one mark in the colour of the most serious.
-- **`LineChart`**: values over time, with thresholds and gaps. A short peak is seen however far out you zoom.
-- **`Stream`**: lines that keep coming, such as those of a log. It follows the newest until the user looks at something else.
-- **`TreeTable`**: a table whose rows are inside each other, such as processes under those that started them.
-- **`HexView`**: the bytes of a file, of memory or of a packet, with named regions.
-- **`Matrix`**: how much there is for each row and column, as colours, such as failed logins by day and hour.
-- **`Graph`**: things and the links between them, such as which host talks to which.
+Text, bytes and cells are read only where they are on the screen, so a million items take a few milliseconds a frame. For a `Timeline`, your app prepares `Events` once and keeps them beside its data. `Extremes` does the same for very long lines in a `LineChart`. Both can be added to as data comes in. A `Graph` suits a few thousand nodes.
 
-Each works on its own. To make some of them move together, give them the same range, and to show the same choice in several, give them the same selection.
+## Live data
 
-`DataColors` gives colours that tell sets of data apart, or that show how much there is of something. They come from the theme and stand out in dark and light palettes.
-
-## Much data
-
-Views ask only for what is on the screen. Two need some preparation for that, which your app does once and keeps beside its data: `Events` for the lanes of a `Timeline`, and `Extremes` for a `LineChart` with very long lines. Both can be added to while data comes in.
-
-## Times and zones
-
-`Axis::clock()` takes nanoseconds since the start of 1970 in UTC, and writes them in UTC. For another zone, your app says how many seconds it is ahead of UTC at a moment, which any time library can answer. That way the hour is right on both sides of a change to daylight saving. The view shows which zone it is in.
-
-## Data that keeps coming
-
-To follow the newest data, set the range in every frame, and stop when the user chooses another:
+Set the range in every frame to follow the newest data, and stop when the user chooses another:
 
 ```rust
 if live {
@@ -62,25 +60,27 @@ if bar.changed() {
 }
 ```
 
-`Timeline` and `LineChart` say `moved` in their response for the same purpose. `Stream` follows by itself.
+With `Timeline` and `LineChart`, check `moved` instead. `Stream` follows by itself.
+
+## Time zones
+
+`Axis::clock()` takes nanoseconds since 1970 in UTC, and writes times in UTC. For another zone, `offset` gives its distance from UTC at a moment, which any time library can answer, so changes to and from daylight saving are right. The view shows the zone.
 
 ## Examples
 
-    cargo run --example metrics
+    cargo run --example investigation
 
-- [`metrics`](examples/metrics.rs): a live system, with charts of its load, its processes and what its services say.
-- [`investigation`](examples/investigation.rs): what happened in a week in which someone guessed a password.
-- [`packets`](examples/packets.rs): a list of packets, the parts of the chosen one, and its bytes.
-- [`activity`](examples/activity.rs): the bar over live events, over a night when the clocks change and over memory, and the colours for data in every palette.
+- [`investigation`](examples/investigation.rs): a security investigation, from failed logins to the hosts involved.
+- [`metrics`](examples/metrics.rs): a monitoring dashboard with load, processes and messages.
+- [`packets`](examples/packets.rs): a packet inspector with fields and bytes.
+- [`activity`](examples/activity.rs): `ActivityBar` over live events, a clock change and memory, and the data colours in every palette.
 
 All of their data is made up.
 
-## Where it runs
+## Platforms
 
-viewr-ops needs only viewr and draws only through egui, so it goes where they go: Windows, macOS, Linux and the web. It builds with Rust 1.96 or newer.
-
-It leaves out viewr's `fonts` feature, which bundles typefaces, so that your app decides. An app that depends on `viewr` as above has it on.
+Windows, macOS, Linux and the web, with Rust 1.96 or newer. viewr is the only dependency. Its `fonts` feature, which bundles typefaces, is left for your app to choose; depending on `viewr` as above turns it on.
 
 ## Licence
 
-viewr-ops is under the [MIT](LICENSE-MIT) or the [Apache 2.0](LICENSE-APACHE) licence, whichever you prefer.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer.

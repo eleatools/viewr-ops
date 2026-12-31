@@ -1,9 +1,9 @@
-//! How much happened when, in a strip to choose a range on.
+//! Activity over time, in a strip to choose a range on.
 
 use super::Overrides;
 use crate::shared::{
     Axis, Ruler, Scale, Span,
-    draw::{HAIRLINE, ring, scaled, usable},
+    draw::{HAIRLINE, ring, scaled, tell, usable},
     grouped, zoom,
 };
 use std::sync::Arc;
@@ -12,7 +12,6 @@ use viewr::{
     egui::{
         Color32, CursorIcon, Mesh, PointerButton, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, pos2, vec2,
     },
-    tooltip,
 };
 
 /// The height of the strip without its axis, and the narrowest it gets.
@@ -20,24 +19,24 @@ const HEIGHT: f32 = 40.0;
 const NARROWEST: f32 = 60.0;
 /// The space between the strip and the line that shows it has the keyboard.
 const FOCUS_ROOM: f32 = 3.0;
-/// The least height of a bar that stands for something, the space between two, and how wide they are at least to have it.
+/// The least height of a bar that is not 0, the space between two, and the least width of a bar to have that space.
 const LEAST_BAR: f32 = 1.0;
 const GAP: f32 = 1.0;
 const GAP_FROM: f32 = 4.0;
 /// Room above the highest bar, as a part of the height.
 const ABOVE: f32 = 0.08;
-/// How far bars outside the range are from their colour to the background, and how much of the accent lies behind those inside.
+/// How far bars outside the range fade into the background, and how much of the accent lies behind those inside.
 const OUTSIDE: f32 = 0.6;
 const BAND: f32 = 0.14;
 /// The width of the lines at the ends of the range, and the least width of the range.
 const EDGE: f32 = 2.0;
 const LEAST_BAND: f32 = 2.0;
-/// How near the pointer must be to an end of the range to take hold of it. Inside a narrow range that is at most this part of it.
+/// How near the pointer must be to an end of the range to grab it, and the most of a narrow range that this takes.
 const GRAB: f32 = 6.0;
 const GRAB_PART: f32 = 1.0 / 3.0;
 
-/// How much happened when, as a thin strip of bars over all the time there is, or over all of a file or of memory. Dragging on it
-/// chooses the range that other views show.
+/// An overview of activity over a whole recording, file or memory, as a thin strip of bars. Dragging on it chooses the range that other
+/// views show.
 ///
 /// ```
 /// # struct App { counts: Vec<u32>, recorded: viewr_ops::Span, shown: Option<viewr_ops::Span> }
@@ -52,19 +51,19 @@ const GRAB_PART: f32 = 1.0 / 3.0;
 /// # }
 /// ```
 ///
-/// Your app counts the events: the bars share the width equally, so one for each few points of the width is plenty. Where there are
-/// more than pixels, the highest of those that share a pixel is drawn, so that a short burst never disappears.
+/// Your app counts the events of each bar; one bar for every few points of width is plenty. Where bars share a pixel, the highest is
+/// drawn, so a short burst never disappears. All bars are read in every frame, which takes a few milliseconds for a million.
 ///
 /// # Choosing a range
 ///
-/// Dragging chooses a range. The range itself can be dragged along, and its ends moved. A click beside it brings it there, and a
-/// double-click shows everything again. Ctrl and the wheel, or two fingers, zoom. With the keyboard, the left and right arrows
-/// move the range, plus and minus zoom, and Home shows everything.
+/// Drag to choose a range, drag the range to move it or its ends to resize it, and double-click to show everything. A click beside the
+/// range brings it there. Ctrl and the wheel, or two fingers, zoom.
+///
+/// Keys: left and right move the range, plus and minus zoom, Home shows everything.
 ///
 /// # Data that keeps coming
 ///
-/// The range belongs to your app, which can set it in every frame. The response is `changed` only when the user chose a range, so
-/// that is when to stop following:
+/// Your app can set the range in every frame. The response is `changed` only when the user chose one, which is when to stop following:
 ///
 /// ```
 /// # struct App { counts: Vec<u32>, recorded: viewr_ops::Span, shown: Option<viewr_ops::Span>, live: bool }
@@ -98,8 +97,8 @@ pub struct ActivityBar<'a> {
 view!(['a] ActivityBar<'a>);
 
 impl<'a> ActivityBar<'a> {
-    /// A strip over `whole`, with this many bars that share it equally. `amount` gives how much there is in each, by its place from 0.
-    /// One that is below 0 or not a number counts as 0.
+    /// A strip over `whole`, with this many bars of equal width. `amount` gives the amount of a bar by its index. One that is below 0 or
+    /// not a number counts as 0.
     pub fn new<N: Numeric>(whole: impl Into<Span>, count: usize, amount: impl Fn(usize) -> N + 'a) -> Self {
         Self {
             whole: whole.into(),
@@ -126,12 +125,12 @@ impl<'a> ActivityBar<'a> {
         self.range = Some(range);
         self
     }
-    /// What to say about a bar under the pointer, below its place, by its place from 0. Without it, that is its amount.
+    /// What the tooltip of a bar says below its time or position, by its index. By default, that is its amount.
     pub fn text(mut self, text: impl Fn(usize) -> String + 'a) -> Self {
         self.text = Some(Box::new(text));
         self
     }
-    /// What the strip shows, for screen readers.
+    /// A name for screen readers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
@@ -191,7 +190,7 @@ impl<'a> ActivityBar<'a> {
             // It belongs to the bar rather than to the whole strip.
             let mut here = r.clone();
             here.interact_rect = Rect::from_x_y_ranges(at.x..=at.x, strip.y_range());
-            tooltip(ui, &here, format!("{place}\n{what}"));
+            tell(ui, &here, &format!("{place}\n{what}"));
         }
         r
     }

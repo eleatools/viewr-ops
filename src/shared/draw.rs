@@ -4,10 +4,11 @@ use std::{borrow::Cow, sync::Arc};
 use viewr::{
     Status, Theme,
     egui::{
-        Color32, FontId, Galley, Pos2, Rect, Shape, Stroke, Ui, pos2,
+        Color32, FontId, Galley, Pos2, Rect, Response, Shape, Stroke, Ui, UiKind, pos2,
         text::{LayoutJob, TextWrapping},
         vec2,
     },
+    tooltip,
 };
 
 /// The thinnest line.
@@ -16,6 +17,8 @@ pub(crate) const HAIRLINE: f32 = 1.0;
 const SMALL: f32 = 0.85;
 /// The most characters of a text that are drawn. No screen shows more on a line.
 const LONGEST_TEXT: usize = 1000;
+/// The most lines of a text under the pointer.
+const MOST_LINES: usize = 30;
 /// Stands for a character that would draw nothing, or move the text around it.
 const HIDDEN: char = '·';
 
@@ -44,21 +47,55 @@ pub(crate) fn row_height(ui: &Ui, font: &FontId) -> f32 {
     ui.fonts_mut(|f| f.row_height(font))
 }
 
+/// The height there is, or none inside something that scrolls, where that has no end.
+pub(crate) fn free_height(ui: &Ui) -> Option<f32> {
+    let scrolls = ui.stack().iter().any(|s| s.kind() == Some(UiKind::ScrollArea));
+    if scrolls { None } else { usable(ui.available_height()) }
+}
+
 /// The line around what has the keyboard.
 pub(crate) fn ring(t: &Theme) -> Stroke {
     Stroke::new(t.style.focus, t.palette.accent)
 }
 
-/// Text as it can be shown on one line. What comes from outside can hold line breaks, or characters that turn text around to hide
-/// what it says: a mark stands in for each.
+/// Draws that line around a view, when it has the keyboard.
+pub(crate) fn focus(ui: &Ui, t: &Theme, view: &Response, rect: Rect) {
+    if view.has_focus() {
+        ui.painter().add(t.surface(rect, t.style.corner.min(ROUNDEST), Color32::TRANSPARENT, ring(t)));
+    }
+}
+
+/// Says in the middle of a view that there is nothing in it.
+pub(crate) fn nothing(ui: &Ui, t: &Theme, rect: Rect, text: &str) {
+    if !text.is_empty() {
+        let text = one_line(ui, text, t.text_font(), t.palette.muted, rect.width());
+        ui.painter().galley(rect.center() - text.size() / 2.0, text, t.palette.muted);
+    }
+}
+
+/// Text as it can be shown on one line. A mark stands in for line breaks, and for characters that could hide what outside text says.
 pub(crate) fn plain(text: &str) -> Cow<'_, str> {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
-    let end = text.char_indices().nth(LONGEST_TEXT).map_or(text.len(), |(at, _)| at);
-    let text = &text[..end];
+    let text = start(text);
     if text.contains(hidden) { text.chars().map(|c| if hidden(c) { HIDDEN } else { c }).collect::<String>().into() } else { text.into() }
+}
+
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// As much of a text as is drawn.
+fn start(text: &str) -> &str {
+    text.char_indices().nth(LONGEST_TEXT).map_or(text, |(at, _)| &text[..at])
+}
+
+/// Shows a tooltip of several lines. It is cut to a length, as laying out a very long text takes longer than a frame.
+pub(crate) fn tell(ui: &Ui, here: &Response, text: &str) {
+    let cut = start(text);
+    let mut lines = cut.lines();
+    let shown: Vec<_> = lines.by_ref().take(MOST_LINES).map(|line| plain(&line.replace('\t', "    ")).into_owned()).collect();
+    let more = cut.len() < text.len() || lines.next().is_some();
+    tooltip(ui, here, shown.join("\n") + if more { "…" } else { "" });
 }
 
 /// Text on one line, with an ellipsis when it is wider than this.

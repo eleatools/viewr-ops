@@ -45,13 +45,7 @@ impl App {
     }
     fn wheel(&mut self, by: f32) -> Vec<String> {
         self.frame(vec![Event::PointerMoved(pos2(300.0, 60.0))]);
-        self.frame(vec![Event::MouseWheel {
-            unit: viewr::egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, by),
-            phase: viewr::egui::TouchPhase::Move,
-            source: viewr::egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        }]);
+        self.frame(wheel(by));
         for _ in 0..20 {
             self.frame(vec![]);
         }
@@ -187,4 +181,37 @@ fn a_chosen_line_that_was_filtered_out_is_found_again() {
     assert!(marked((0..1000).collect()));
     assert!(!marked((0..1000).filter(|i| i % 7 == 0).collect()));
     assert!(marked((0..1000).collect()), "without the filter");
+}
+
+#[test]
+fn a_chosen_line_does_not_pull_the_user_back_when_older_ones_go() {
+    let ctx = with(Theme::default());
+    let (mut chosen, mut time) = (Some(500), 0.0);
+    // Without telling how many are gone, as the lines are known by their keys.
+    let mut first = |gone: usize, input: Vec<Event>| {
+        time += 1.0;
+        let shapes = frame(&ctx, time, input, |ui| {
+            let stream = Stream::new(1000, |i| format!("line {}", i + gone)).key(|i| i + gone);
+            _ = stream.select(&mut chosen).height(ROWS).show(ui);
+        });
+        texts(&shapes)[0][5..].parse::<usize>().unwrap()
+    };
+    first(0, vec![Event::PointerMoved(pos2(300.0, 60.0))]);
+    first(0, wheel(6000.0));
+    (0..20).for_each(|_| _ = first(0, vec![]));
+    let away = first(0, vec![]);
+    assert!(away < 400, "{away}");
+    first(1, vec![]);
+    assert!(first(1, vec![]).abs_diff(away) <= 1);
+}
+
+#[test]
+fn a_very_long_line_is_not_laid_out_in_full_under_the_pointer() {
+    let ctx = with(Theme::default());
+    let long = "word ".repeat(100_000);
+    let mut shown = Vec::new();
+    for (i, input) in [vec![], vec![Event::PointerMoved(pos2(300.0, 10.0))], vec![], vec![]].into_iter().enumerate() {
+        shown = texts(&frame(&ctx, i as f64, input, |ui| _ = Stream::new(1, |_| long.as_str()).height(ROWS).show(ui)));
+    }
+    assert!(shown.len() > 1 && shown.iter().all(|t| t.chars().count() <= 1001), "{:?}", shown.iter().map(String::len).collect::<Vec<_>>());
 }

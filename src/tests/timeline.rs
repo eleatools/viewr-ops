@@ -285,6 +285,74 @@ fn a_chosen_event_is_found_when_as_many_others_are_replaced() {
     assert!(!marked(200));
 }
 
+#[test]
+fn an_event_that_the_app_chose_is_brought_into_the_range_once() {
+    let mut app = App::new(10);
+    app.range = Some(Span::new(0, 300));
+    app.frame(vec![]);
+    app.chosen = Some(8);
+    app.frame(vec![]);
+    assert!(app.range.unwrap().contains(850) && app.range.unwrap().len() == 300, "{:?}", app.range);
+    assert!(app.last().moved && !app.last().selected);
+    app.range = Some(Span::new(0, 300));
+    app.frame(vec![]);
+    assert!(!app.last().moved && app.range == Some(Span::new(0, 300)), "the user can go on");
+    // One that can be seen moves nothing.
+    app.chosen = Some(1);
+    app.frame(vec![]);
+    assert_eq!(app.range, Some(Span::new(0, 300)));
+}
+
+#[test]
+fn a_chosen_event_does_not_pull_the_user_back_when_others_come() {
+    let ctx = with(Theme::default());
+    let (mut chosen, mut time) = (Some(2000), 0.0);
+    let mut shown = |new: usize, input: Vec<Event>| {
+        time += 1.0;
+        let events = Events::new(5 + new, |i| (Span::moment(i as i128), None));
+        let shapes = frame(&ctx, time, input, |ui| {
+            // Those that are new come before the others, and have numbers of their own.
+            let lane =
+                |lane: usize| Lane::new(format!("lane {lane}"), &events).key(move |i| lane * 100 + if i < new { 50 + i } else { i - new });
+            let lanes: Vec<_> = (0..30).map(lane).collect();
+            _ = Timeline::new(&lanes).select(&mut chosen).height(150.0).show(ui);
+        });
+        texts(&shapes).into_iter().filter(|t| t.starts_with("lane")).collect::<Vec<_>>()
+    };
+    shown(0, vec![Event::PointerMoved(pos2(500.0, 60.0))]);
+    assert!(shown(0, vec![]).contains(&"lane 20".to_owned()));
+    shown(0, wheel(2000.0));
+    (0..20).for_each(|_| _ = shown(0, vec![]));
+    let away = shown(0, vec![]);
+    assert!(away.contains(&"lane 0".to_owned()));
+    shown(1, vec![]);
+    assert_eq!(shown(1, vec![]), away);
+}
+
+#[test]
+fn events_that_come_late_end_up_where_they_would_have_been() {
+    let mut dice = Dice(11);
+    for round in 0..200 {
+        let count = 1 + dice.below(700) as usize;
+        let list: Vec<_> = (0..count)
+            .map(|i| {
+                let from = i as i128 * 3 - i128::from(dice.below(if i % 5 == 0 { 200 } else { 1 }));
+                (Span::new(from, from + i128::from(dice.below(12))), dice.status())
+            })
+            .collect();
+        let mut pushed = Events::default();
+        list.iter().for_each(|(span, status)| pushed.push(*span, *status));
+        let whole = Events::new(count, |i| list[i]);
+        assert_eq!((pushed.rows(), pushed.whole()), (whole.rows(), whole.whole()));
+        assert!((0..count).all(|i| pushed.row_of(i) == whole.row_of(i)), "round {round}");
+        for (from, to) in [(0, 2000), (100, 160), (900, 1300)] {
+            for row in 0..whole.rows() {
+                assert_eq!(pushed.found(row, scale(from, to), 4.0), whole.found(row, scale(from, to), 4.0), "round {round}");
+            }
+        }
+    }
+}
+
 /// How long a frame takes with a million events in one lane, of which one lasts all along.
 #[test]
 #[ignore = "it measures rather than checks"]
@@ -298,6 +366,10 @@ fn a_million_events() {
         (Span::new(at, if i == 0 { 1_000_000_000 } else { at + dice[i].0 }), dice[i].1)
     });
     println!("a million events: {:?} to prepare once", start.elapsed());
+    let mut late = events.clone();
+    let start = std::time::Instant::now();
+    late.push(Span::moment(999_990_000), None);
+    println!("one that comes a little late: {:?}", start.elapsed());
     for shown in [None, Some(Span::new(500_000_000, 501_000_000)), Some(Span::new(999_990_000, 1_000_000_000))] {
         let (mut range, mut chosen) = (shown, Some(999_999));
         let start = std::time::Instant::now();

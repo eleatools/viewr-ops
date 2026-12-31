@@ -50,6 +50,12 @@ fn key(key: Key, modifiers: Modifiers) -> Vec<Event> {
     [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).into()
 }
 
+fn wheel(by: f32) -> Vec<Event> {
+    use viewr::egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+    let (unit, phase, source) = (MouseWheelUnit::Point, TouchPhase::Move, MouseWheelSource::Unknown);
+    vec![Event::MouseWheel { unit, delta: vec2(0.0, by), phase, source, modifiers: Modifiers::NONE }]
+}
+
 /// All the text that was drawn.
 fn texts(shapes: &[ClippedShape]) -> Vec<String> {
     fn walk(s: &Shape, out: &mut Vec<String>) {
