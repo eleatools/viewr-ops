@@ -2,7 +2,7 @@
 
 What changes for apps that use viewr-ops, the newest version first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a new second number (0.1 to 0.2) can need changes in your app, and a new third number does not.
 
-## Unreleased
+## 0.1.0 (2026-12-31)
 
 The first version, for viewr 0.2.2 and Rust 1.96 or newer.
 
@@ -11,3 +11,4 @@ The first version, for viewr 0.2.2 and Rust 1.96 or newer.
 - **Relations:** `Matrix` for heat maps, and `Graph` for networks.
 - **Ranges and axes:** `Span` is exact to the nanosecond and to 64-bit addresses. `Axis` writes a clock in any zone, elapsed time, positions or addresses.
 - **Colours:** `DataColors` gives colours for data that suit the theme.
+- **Site:** [every view to try in a browser](https://eleatools.github.io/viewr-ops/), with its options and the code to copy.

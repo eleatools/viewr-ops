@@ -1,8 +1,12 @@
 # viewr-ops
 
+[![Version on crates.io](https://img.shields.io/crates/v/viewr-ops)](https://crates.io/crates/viewr-ops) [![Documentation](https://img.shields.io/docsrs/viewr-ops)](https://docs.rs/viewr-ops)
+
 viewr-ops is a set of [egui](https://github.com/emilk/egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident analysis, packet and file inspectors, and debuggers.
 
 It has timelines, metric charts, live logs, process trees, hex views, heat maps and network graphs. They handle millions of events, work together, and follow the themes of [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
+
+**[Try every view in your browser](https://eleatools.github.io/viewr-ops/)**: change its options and its theme, and copy the code.
 
 ```rust
 // An overview of a whole log. Dragging on it chooses the range that the timeline shows.

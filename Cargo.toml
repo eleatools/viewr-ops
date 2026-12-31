@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "egui views for monitoring and investigation tools: timelines, metrics, live logs, process trees, hex, heat maps and graphs"
+homepage = "https://eleatools.github.io/viewr-ops/"
 repository = "https://github.com/eleatools/viewr-ops"
 readme = "README.md"
 keywords = ["egui", "gui", "events", "logs", "viewr"]
