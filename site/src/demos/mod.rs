@@ -160,6 +160,35 @@ impl Height {
     }
 }
 
+/// How long there is between two new items, in seconds.
+const PAUSE: f64 = 0.7;
+
+/// Items that keep coming while it is switched on.
+struct Live {
+    on: bool,
+    /// When the last one came, in seconds.
+    last: f64,
+}
+
+impl Live {
+    fn new(on: bool) -> Self {
+        Self { on, last: 0.0 }
+    }
+    /// Whether it is time for another one.
+    fn comes(&mut self, ui: &Ui) -> bool {
+        if !self.on {
+            return false;
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(PAUSE));
+        let now = ui.input(|i| i.time);
+        let comes = now - self.last >= PAUSE;
+        if comes {
+            self.last = now;
+        }
+        comes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,7 +224,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dir = root.join("target/shown-code");
         fs::create_dir_all(dir.join("src")).unwrap();
-        let manifest = "[package]\nname = \"shown-code\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nviewr = \"0.2.4\"\nviewr-ops = { path = \"../../..\" }\n";
+        let manifest = "[package]\nname = \"shown-code\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nviewr = \"0.2.5\"\nviewr-ops = { path = \"../../..\" }\n";
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
         let modules: String = all.iter().enumerate().map(|(i, code)| format!("pub mod code_{i} {{\n{code}}}\n")).collect();

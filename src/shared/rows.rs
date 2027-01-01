@@ -3,12 +3,18 @@
 use super::{
     Span, choose,
     controls::{Controls, pressed},
-    find, first,
+    find, first, grouped,
     menu::{Items, asked},
     scroll::{self, Extent},
 };
 use std::ops::Range;
-use viewr::egui::{Event, Id, Rect, Response, Ui};
+use viewr::{
+    Button, Theme,
+    egui::{Align, Event, Id, Layout, Rect, Response, Shape, Stroke, Ui, UiBuilder},
+};
+
+/// The space beside the button that goes to the end.
+const AWAY: f32 = 8.0;
 
 /// Items in rows, in the order that the app has them.
 pub(crate) struct Rows<'r, K> {
@@ -163,6 +169,42 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Rows<'_, K> {
             d.insert_temp(top_id, top + base);
         });
         Moved { r, body, extent, top, chosen, hovered, asked, brought, selected: any, opened }
+    }
+
+    /// Whether the last row is kept in view: as the app says, or else as it was before.
+    pub fn follows(&self, ui: &Ui, own: &Option<&mut bool>) -> bool {
+        own.as_ref().map_or_else(|| ui.data(|d| d.get_temp(self.id.with("follow"))).unwrap_or(true), |own| **own)
+    }
+
+    /// Keeps whether the last row is followed, also for the app. While it is not, a button goes there, with how many items came since.
+    pub fn resume(&self, ui: &mut Ui, t: &Theme, moved: &Moved<K>, mut follow: bool, own: Option<&mut bool>) {
+        let (follow_id, end_id) = (self.id.with("follow"), self.id.with("end"));
+        // How many there were when it stopped following.
+        let end = self.dropped + self.shown.end;
+        let before = ui.data(|d| d.get_temp::<usize>(end_id)).filter(|_| !follow).unwrap_or(end);
+        if !follow && moved.extent.furthest() - moved.top > 0.0 && self.to_end(ui, t, moved.body, end - before.min(end)) {
+            follow = true;
+            ui.ctx().request_repaint();
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(end_id, before);
+            d.insert_temp(follow_id, follow);
+        });
+        if let Some(own) = own {
+            *own = follow;
+        }
+    }
+
+    /// The button that goes to the end.
+    fn to_end(&self, ui: &mut Ui, t: &Theme, view: Rect, new: usize) -> bool {
+        let text = if new > 0 { format!("↓ {}", grouped(new as u128)) } else { "↓".to_owned() };
+        let place = UiBuilder::new().scope_id(self.id.with("resume")).max_rect(view.shrink(t.scaled(AWAY)));
+        let mut ui = ui.new_child(place.layout(Layout::bottom_up(Align::Max)));
+        // The rows behind it do not show through, as in some styles a button is only an outline.
+        let behind = ui.painter().add(Shape::Noop);
+        let r = Button::new(text).primary().show(&mut ui);
+        ui.painter().set(behind, t.surface(r.rect, t.style.corner, t.palette.panel, Stroke::NONE));
+        r.clicked()
     }
 
     /// The item with this key.

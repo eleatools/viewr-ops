@@ -133,7 +133,12 @@ impl Site {
                 ui.add_space(theme(ui).gap());
                 ui.weak(name);
             }
-            List::new(&mut self.shown, &these, |s| s.name().into()).show(ui);
+            // All names are ASCII, so the places in small letters are those in the name.
+            let parts = |s: &Shown| match find.as_str() {
+                "" => Vec::new(),
+                find => s.name().to_ascii_lowercase().match_indices(find).map(|(at, part)| at..at + part.len()).collect(),
+            };
+            List::new(&mut self.shown, &these, |s| s.name().into()).highlight(parts).show(ui);
         }
     }
 

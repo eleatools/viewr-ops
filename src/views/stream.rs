@@ -4,22 +4,19 @@ use super::{Overrides, ViewResponse};
 use crate::shared::{
     Axis, Controls, MILLISECOND, Span,
     draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, text_at, usable},
-    grouped,
     menu::{Items, menu},
     rows::{Moved, Rows, widest, within},
     sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
-    Button, Highlight, Status, Theme,
-    egui::{Align, Color32, Galley, Id, Layout, Rect, RichText, Role, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2},
+    Highlight, Status, Theme,
+    egui::{Color32, Galley, Id, Rect, RichText, Role, Stroke, Ui, WidgetInfo, pos2, vec2},
 };
 
 /// The height without anything that says otherwise, in lines.
 const LINES: f32 = 12.0;
 const NARROWEST: f32 = 80.0;
-/// The space beside the button that goes to the end.
-const AWAY: f32 = 8.0;
 
 type Parts<'a> = Box<dyn Fn(usize) -> Vec<Range<usize>> + 'a>;
 type Moment<'a> = Box<dyn Fn(usize) -> i128 + 'a>;
@@ -286,7 +283,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         let moment: Option<&dyn Fn(usize) -> i128> = self.at.as_ref().map(|(_, at)| &**at);
         let shown = within(self.count, moment, self.range);
         let view = Rect::from_min_max(pos2(outer.left(), outer.top() + head), outer.max);
-        let (mut selected, mut items) = (self.selected.take(), self.menu.take());
+        let (mut selected, mut items, own) = (self.selected.take(), self.menu.take(), self.follow.take());
         let rows = Rows {
             id,
             view,
@@ -298,20 +295,9 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             text: &|i| self.line(i),
             sideways: false,
         };
-        let (follow_id, end_id) = (id.with("follow"), id.with("end"));
-        let mut follow = match &self.follow {
-            Some(follow) => **follow,
-            None => ui.data(|d| d.get_temp(follow_id)).unwrap_or(true),
-        };
+        let mut follow = rows.follows(ui, &own);
         let moved = rows.go(ui, &c, &mut selected, &items, &mut follow);
         let (r, body, top) = (&moved.r, moved.body, moved.top);
-        // How many there were when it stopped following.
-        let end = self.dropped + rows.shown.end;
-        let before = ui.data(|d| d.get_temp::<usize>(end_id)).filter(|_| !follow).unwrap_or(end);
-        ui.data_mut(|d| {
-            d.insert_temp(end_id, before);
-            d.insert_temp(follow_id, follow);
-        });
 
         r.widget_info(|| {
             let line = moved.chosen.map(|at| self.line(at)).unwrap_or_default();
@@ -332,18 +318,10 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             }
             draw::focus(ui, t, r, body);
         }
-        if !follow && moved.extent.furthest() - top > 0.0 && self.resume(ui, t, id, body, end - before.min(end)) {
-            follow = true;
-            ui.data_mut(|d| d.insert_temp(follow_id, true));
-            ui.ctx().request_repaint();
-        }
+        rows.resume(ui, t, &moved, follow, own);
         let there = |key: &K| rows.place(ui, id.with("menu"), key).is_some();
         menu(ui, r, moved.asked.map(rows.key), there, &mut items);
-        let out = ViewResponse { selected: moved.selected, opened: moved.opened };
-        if let Some(own) = &mut self.follow {
-            **own = follow;
-        }
-        out
+        ViewResponse { selected: moved.selected, opened: moved.opened }
     }
 
     /// Draws the lines in view.
@@ -402,18 +380,6 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             }
             ui.painter().galley(place(from, &shown), shown, color);
         }
-    }
-
-    /// The button that goes to the end, with how many lines came since.
-    fn resume(&self, ui: &mut Ui, t: &Theme, id: Id, view: Rect, new: usize) -> bool {
-        let text = if new > 0 { format!("↓ {}", grouped(new as u128)) } else { "↓".to_owned() };
-        let place = UiBuilder::new().scope_id(id.with("resume")).max_rect(view.shrink(t.scaled(AWAY)));
-        let mut ui = ui.new_child(place.layout(Layout::bottom_up(Align::Max)));
-        // The lines behind it do not show through, as in some styles a button is only an outline.
-        let behind = ui.painter().add(Shape::Noop);
-        let r = Button::new(text).primary().show(&mut ui);
-        ui.painter().set(behind, t.surface(r.rect, t.style.corner, t.palette.panel, Stroke::NONE));
-        r.clicked()
     }
 
     /// A line in full, as it is copied.

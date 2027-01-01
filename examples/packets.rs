@@ -1,4 +1,4 @@
-//! A packet inspector: a list of packets, the parts of the chosen one, and its bytes. All data is made up.
+//! A packet inspector: a list of packets, the conversation that the chosen one is in, its parts, and its bytes. All data is made up.
 //!
 //!     cargo run --example packets
 
@@ -8,7 +8,7 @@ use eframe::egui;
 use looks::{Looks, noise};
 use std::collections::BTreeSet;
 use viewr::{Card, Column, Page, Split, Table, Theme};
-use viewr_ops::{ActivityBar, Axis, HexView, Region, Span, TreeTable};
+use viewr_ops::{ActivityBar, Axis, HexView, Region, Sequence, Span, TreeTable};
 
 const MILLISECOND: i128 = 1_000_000;
 const COUNT: usize = 5000;
@@ -47,6 +47,8 @@ struct App {
     /// The part of the recording that is listed.
     shown: Option<Span>,
     packet: Option<usize>,
+    /// One that was chosen outside the list, which has yet to scroll to it.
+    found: Option<usize>,
     part: Option<usize>,
     closed: BTreeSet<usize>,
     bytes: Option<Span>,
@@ -73,6 +75,7 @@ impl App {
             counts,
             shown: None,
             packet: Some(3),
+            found: None,
             part: None,
             closed: BTreeSet::new(),
             bytes: None,
@@ -94,12 +97,12 @@ impl App {
 
     fn list(&mut self, ui: &mut egui::Ui) {
         let columns = [
-            Column::new("No.").width(70.0).right(),
-            Column::new("Time").width(110.0).right(),
-            Column::new("From").width(150.0),
-            Column::new("To").width(150.0),
-            Column::new("Protocol").width(90.0),
-            Column::new("Length").width(80.0).right(),
+            Column::new("No.").width(56.0).right(),
+            Column::new("Time").width(92.0).right(),
+            Column::new("From").width(118.0),
+            Column::new("To").width(118.0),
+            Column::new("Protocol").width(88.0),
+            Column::new("Length").width(74.0).right(),
             Column::new("About"),
         ];
         // They are in order, so what is in the range is a part of the list.
@@ -107,7 +110,9 @@ impl App {
         let first = self.packets.partition_point(|p| p.at < shown.start());
         let packets = &self.packets[first..self.packets.partition_point(|p| p.at < shown.end())];
         let mut selected = self.packet.and_then(|i| i.checked_sub(first)).filter(|i| *i < packets.len());
-        let table = Table::new(&columns).select(&mut selected).height(ui.available_height()).show(ui, packets.len(), |row| {
+        let found = self.found.take().and_then(|i| i.checked_sub(first));
+        let table = Table::new(&columns).select(&mut selected).reveal(found).height(ui.available_height());
+        let table = table.show(ui, packets.len(), |row| {
             let packet = &packets[row.index()];
             row.text((first + row.index() + 1).to_string());
             row.text(format!("{:.6}", packet.at as f64 / 1e9));
@@ -119,6 +124,30 @@ impl App {
         });
         if table.selected {
             self.packet = selected.map(|i| i + first);
+            self.choose_part(None);
+        }
+    }
+
+    /// What the two hosts of the chosen packet said to each other.
+    fn conversation(&mut self, ui: &mut egui::Ui) {
+        let Some(packet) = self.packet.map(|i| &self.packets[i]) else { return };
+        let ends = [&packet.from, &packet.to];
+        let all = self.packets.iter().enumerate();
+        let said: Vec<_> = all.filter(|(_, p)| ends.contains(&&p.from) && ends.contains(&&p.to)).collect();
+        // The one that began is on the left.
+        let hosts = [&said[0].1.from, &said[0].1.to];
+        let mut chosen = self.packet;
+        let view = Sequence::new(&hosts, said.len(), |i| if said[i].1.from == *hosts[0] { (0, 1) } else { (1, 0) })
+            .label(|i| format!("{}, {} bytes", said[i].1.protocol, said[i].1.bytes.len()))
+            .at(Axis::elapsed(), |i| said[i].1.at)
+            .key(|i| said[i].0)
+            .select(&mut chosen)
+            .height(ui.available_height())
+            .name("Conversation")
+            .show(ui);
+        // A click beside the messages keeps the packet, as there would be nothing left to show.
+        if view.selected && chosen.is_some() {
+            (self.packet, self.found) = (chosen, chosen);
             self.choose_part(None);
         }
     }
@@ -177,7 +206,12 @@ impl eframe::App for App {
                 });
             });
             Split::rows("page").share(0.5).show(ui, |panes| {
-                panes.pane(|ui| Card::new("Packets").show(ui, |ui| self.list(ui)));
+                panes.pane(|ui| {
+                    Split::columns("packets").share(0.66).show(ui, |panes| {
+                        panes.pane(|ui| Card::new("Packets").show(ui, |ui| self.list(ui)));
+                        panes.pane(|ui| Card::new("Conversation").show(ui, |ui| self.conversation(ui)));
+                    });
+                });
                 panes.pane(|ui| {
                     Split::columns("packet").share(0.4).show(ui, |panes| {
                         panes.pane(|ui| Card::new("Parts").show(ui, |ui| self.parts(ui)));

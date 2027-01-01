@@ -54,6 +54,7 @@ struct Kept {
     moment: Option<i128>,
     line: Option<usize>,
     dropped: usize,
+    follow: bool,
     row: Option<usize>,
     rows: std::collections::BTreeSet<usize>,
     closed: std::collections::BTreeSet<usize>,
@@ -173,7 +174,8 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             let sequence = Sequence::new(&NAMES[..count % (NAMES.len() + 1)], count, ends).label(name).at(axis(), place).status(status);
             let sequence = odd!(sized!(sequence), own, participant row_gap side between line arrow status).color(color).controls(controls);
             let sequence = if own.is_some() { sequence.tooltip(name) } else { sequence };
-            _ = sequence.range(kept.range).select(&mut kept.line).menu(items).show(ui);
+            let sequence = if own.is_some() { sequence.follow(&mut kept.follow) } else { sequence };
+            _ = sequence.dropped(kept.dropped).range(kept.range).select(&mut kept.line).menu(items).show(ui);
         }
         6 => {
             let side = count.min(300);
@@ -270,6 +272,7 @@ fn what_is_chosen_need_not_be_there() {
             event: Some(far),
             moment: Some(i128::MAX),
             line: Some(far),
+            follow: true,
             dropped: 7,
             row: Some(far),
             rows: [far, 1].into(),
@@ -477,7 +480,7 @@ fn shake(view: usize, seed: u64, frames: usize) {
             }
             7 => _ = kept.closed.insert(dice.below(70)),
             8 => kept.closed.clear(),
-            9 => kept.dropped = dice.of(&[0, 1, 60, 1 << 40]),
+            9 => (kept.dropped, kept.follow) = (dice.of(&[0, 1, 60, 1 << 40]), dice.below(2) == 0),
             10 => enabled = dice.below(4) > 0,
             11 => bars = dice.of(&[ScrollStyle::floating(), ScrollStyle::thin(), ScrollStyle::solid()]),
             12 => kept.own = (dice.below(3) > 0).then(|| dice.below(1 << 40) as u64 + 1),

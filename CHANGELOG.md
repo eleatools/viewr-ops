@@ -6,7 +6,8 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 
 The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.
 
-- **`Sequence`:** a new view, for messages between participants in order, such as the packets of a connection or the calls between services.
+- **`Sequence`:** a new view, for messages between participants in order, such as the packets of a connection or the calls between services. It can follow new messages, as `Stream` does.
+- **Names for screen readers:** each row of a `TreeTable` is named by the text of its first cell, or by `row.name` when that is filled with components.
 - **Menus:** every view has `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is told which item it is for. In a `TreeTable`, each row has its own, with `row.menu`.
 - **Sizes:** every view has `sizes`, which changes the size of what it draws, such as `Graph::new(…).sizes(|s| s.node = 12.0)`.
 - **Colours:** `Stream`, `Matrix` and `Graph` have `color`, `HexView` has `byte_color`, and `Graph` has `link_color`, for items of your choice. `Threshold` has `color` too.
@@ -20,8 +21,9 @@ The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. 
 - **Style:** the rows of `Stream` and `HexView` have the stripes or lines of the style, `Stream` shows a status with the symbols of viewr, and its button to the newest line is one of viewr's.
 - **Scroll bars:** they look like those of egui, and follow `spacing.scroll` in its style.
 - **Fixed:** a view that was scrolled out of sight could make components after it lose what they keep, such as the keyboard.
+- **Fixed:** the names in a `Graph` no longer have a patch behind them that can be darker than what the graph is on. The links stop beside them instead.
 - **Fixed:** the Tab key no longer stops at scroll bars, and those of a very narrow `Matrix` no longer get in each other's way.
-- **viewr:** 0.2.4 or newer, which can be light or dark like the system. The views follow.
+- **viewr:** 0.2.5 or newer, which can be light or dark like the system. The views follow.
 
 ## 0.1.0 (2026-12-31)
 

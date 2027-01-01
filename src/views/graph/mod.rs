@@ -20,7 +20,7 @@ use std::{
 };
 use viewr::{
     Status, Theme,
-    egui::{Color32, CursorIcon, Id, PointerButton, Pos2, Rect, Role, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
+    egui::{Color32, CursorIcon, Galley, Id, PointerButton, Pos2, Rect, Role, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
 };
 
 /// The height without anything that says otherwise, comfortable and compact, and the least.
@@ -44,8 +44,8 @@ const PRESS: f32 = 1.4;
 const LOOP: f32 = 9.0;
 /// How strong the colour is of what has nothing to do with the chosen node.
 const FAINT: f32 = 0.3;
-/// How much of the background is behind a name.
-const BEHIND: f32 = 0.85;
+/// The space around a name.
+const AROUND: f32 = 1.5;
 /// How far a node to the side may be, for each point ahead, to be what an arrow key goes to.
 const ASIDE: f32 = 1.2;
 
@@ -460,8 +460,16 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                 }
             }
             let over = pointer.filter(|_| hovered.is_none());
-            let linked = self.draw_links(&inside, t, &s, &at, &all, about, size(camera), over);
-            self.nodes(&inside, t, &s, &at, &near, (chosen, hovered), size(camera), links.as_slice());
+            let names = self.names(&inside, t, &s, &at, &near, [chosen, hovered], size(camera), links.as_slice());
+            let linked = self.draw_links(&inside, t, &s, &at, &all, about, size(camera), over, &names);
+            self.nodes(&inside, t, &s, &at, &near, chosen, size(camera));
+            for name in names {
+                if name.covers {
+                    let behind = name.rect.expand(t.scaled(AROUND));
+                    inside.painter().add(t.surface(behind, t.style.corner, t.palette.raised, Stroke::NONE));
+                }
+                inside.painter().galley(name.rect.min, name.text, name.color);
+            }
             linked
         };
         self.legend(ui, t, &s, outer);
@@ -507,7 +515,13 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         about: Option<usize>,
         node: f32,
         pointer: Option<Pos2>,
+        names: &[Name],
     ) -> Option<usize> {
+        let mut names: Vec<Rect> = names.iter().map(|name| name.rect.expand(t.scaled(AROUND))).collect();
+        names.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        let tallest = names.iter().map(Rect::height).fold(0.0, f32::max);
+        // What is left of a link between a node and its own name looks like dirt.
+        let least = 2.0 * node + t.scaled(s.name_gap);
         let (p, seen, painter) = (&t.palette, ui.clip_rect(), ui.painter());
         let mut nearest = (t.scaled(REACH), None);
         let own = |(a, b): (usize, usize)| about.is_some_and(|about| a == about || b == about);
@@ -542,34 +556,27 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             let tip = to - along * (node + HAIRLINE);
             let head = t.scaled(s.arrow);
             if self.arrows && from.distance(to) > 2.0 * node + head {
-                let (back, side) = (tip - along * head, along.rot90() * head * 0.45);
-                painter.line_segment([from, back], stroke);
-                painter.add(Shape::convex_polygon(vec![tip, back + side, back - side], color, Stroke::NONE));
+                let mut parts = beside(from, tip, &names, tallest, least);
+                // At the end, or before the name of the node when that leaves no room there.
+                if let Some(at) = parts.iter().rposition(|[start, end]| start.distance(*end) > head) {
+                    let tip = parts[at][1];
+                    let (back, side) = (tip - along * head, along.rot90() * head * 0.45);
+                    parts[at][1] = back;
+                    painter.add(Shape::convex_polygon(vec![tip, back + side, back - side], color, Stroke::NONE));
+                }
+                painter.extend(parts.into_iter().map(|part| Shape::line_segment(part, stroke)));
             } else {
-                painter.line_segment([from, to], stroke);
+                painter.extend(beside(from, to, &names, tallest, least).into_iter().map(|part| Shape::line_segment(part, stroke)));
             }
         }
         nearest.1
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn nodes(
-        &self,
-        ui: &Ui,
-        t: &Theme,
-        s: &GraphSizes,
-        at: &[Pos2],
-        near: &[bool],
-        (chosen, hovered): (Option<usize>, Option<usize>),
-        size: f32,
-        links: &[(usize, usize)],
-    ) {
-        let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
-        let seen = ui.clip_rect();
-        let mut shown: Vec<_> = (0..self.count).filter(|i| seen.expand(2.0 * size).contains(at[*i])).collect();
-        let (mut taken, mut serious): (Vec<Rect>, _) = (Vec::new(), Vec::new());
-        for i in &shown {
-            let (i, c) = (*i, at[*i]);
+    fn nodes(&self, ui: &Ui, t: &Theme, s: &GraphSizes, at: &[Pos2], near: &[bool], chosen: Option<usize>, size: f32) {
+        let (p, colors, mut serious) = (&t.palette, DataColors::new(t), Vec::new());
+        for i in self.shown(ui, at, size) {
+            let c = at[i];
             let kind = self.kind.as_ref().map(|kind| kind(i));
             let own = self.color.as_ref().and_then(|color| color(i));
             let color = own.unwrap_or_else(|| kind.map_or(p.accent, |kind| colors.series(kind)));
@@ -583,7 +590,6 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             if chosen == Some(i) {
                 ui.painter().circle_stroke(c, size + 2.0 * s.chosen, Stroke::new(s.chosen, p.text));
             }
-            taken.push(Rect::from_center_size(c, Vec2::splat(2.0 * size)));
         }
         // On top of all nodes, the most serious last, so that none is hidden by one that matters less.
         serious.sort_by_key(|(severity, ..)| *severity);
@@ -592,27 +598,49 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             ui.painter().add(status_mark(STATUSES[severity], c, r + RIM, p.panel));
             ui.painter().add(status_mark(STATUSES[severity], c, r, color));
         }
+    }
 
-        // Names where they have room, first those of the chosen node, of its neighbours and of the most linked.
+    /// The nodes that can be seen.
+    fn shown(&self, ui: &Ui, at: &[Pos2], size: f32) -> impl Iterator<Item = usize> {
+        let seen = ui.clip_rect().expand(2.0 * size);
+        (0..self.count).filter(move |i| seen.contains(at[*i]))
+    }
+
+    /// The names that have room, first those of the chosen node and the one under the pointer, which always have one, then those of the
+    /// neighbours and of the most linked.
+    #[expect(clippy::too_many_arguments)]
+    fn names(
+        &self,
+        ui: &Ui,
+        t: &Theme,
+        s: &GraphSizes,
+        at: &[Pos2],
+        near: &[bool],
+        own: [Option<usize>; 2],
+        size: f32,
+        links: &[(usize, usize)],
+    ) -> Vec<Name> {
+        let (p, small) = (&t.palette, small_font(t));
+        let mut shown: Vec<_> = self.shown(ui, at, size).collect();
+        let mut taken: Vec<_> = shown.iter().map(|i| Rect::from_center_size(at[*i], Vec2::splat(2.0 * size))).collect();
         let mut degree = vec![0_usize; self.count];
-        links.iter().for_each(|(a, b)| {
+        for (a, b) in links {
             degree[*a] += 1;
             degree[*b] += 1;
-        });
-        shown.sort_by_key(|i| (chosen != Some(*i) && hovered != Some(*i), !near[*i], std::cmp::Reverse(degree[*i]), *i));
+        }
+        shown.sort_by_key(|i| (!own.contains(&Some(*i)), !near[*i], std::cmp::Reverse(degree[*i]), *i));
+        let mut names = Vec::new();
         for i in shown.into_iter().take(MOST_NAMES) {
             let color = if near[i] { p.text } else { p.muted.gamma_multiply(0.6) };
-            let name = one_line(ui, &(self.node)(i), small.clone(), color, t.scaled(s.name_width));
-            let top = at[i] + vec2(-name.size().x / 2.0, size + t.scaled(s.name_gap));
-            let rect = Rect::from_min_size(top, name.size());
-            let own = chosen == Some(i) || hovered == Some(i);
-            if own || !taken.iter().any(|other| other.intersects(rect)) {
-                // A little of the background, so that links do not run through it.
-                ui.painter().rect_filled(rect.expand(1.0), 2.0, p.panel.gamma_multiply(BEHIND));
-                ui.painter().galley(top, name, color);
+            let text = one_line(ui, &(self.node)(i), small.clone(), color, t.scaled(s.name_width));
+            let rect = Rect::from_min_size(at[i] + vec2(-text.size().x / 2.0, size + t.scaled(s.name_gap)), text.size());
+            let covers = taken.iter().any(|other| other.intersects(rect));
+            if !covers || own.contains(&Some(i)) {
                 taken.push(rect);
+                names.push(Name { rect, text, color, covers });
             }
         }
+        names
     }
 
     fn legend(&self, ui: &Ui, t: &Theme, s: &GraphSizes, outer: Rect) {
@@ -631,6 +659,15 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
     }
 }
 
+/// A name that is drawn.
+struct Name {
+    rect: Rect,
+    text: Arc<Galley>,
+    color: Color32,
+    /// Whether there is something behind it.
+    covers: bool,
+}
+
 /// The place in the list of the nearest of these points, when it is within reach.
 fn nearest(points: impl Iterator<Item = Pos2>, to: Pos2, reach: f32) -> Option<usize> {
     let far = points.map(|at| at.distance(to)).enumerate();
@@ -642,6 +679,44 @@ fn nearest_on(from: Pos2, to: Pos2, at: Pos2) -> Pos2 {
     let line = to - from;
     let part = (at - from).dot(line) / line.length_sq().max(f32::EPSILON);
     from + line * part.clamp(0.0, 1.0)
+}
+
+/// The parts of a line that are in none of these, which are in order of their tops and at most this tall. Parts that are shorter than
+/// `least` are left out, unless there are no others.
+fn beside(from: Pos2, to: Pos2, names: &[Rect], tallest: f32, least: f32) -> Vec<[Pos2; 2]> {
+    let (upper, lower) = (from.y.min(to.y), from.y.max(to.y));
+    let first = names.partition_point(|name| name.top() + tallest < upper);
+    let near = names[first..].iter().take_while(|name| name.top() <= lower);
+    let mut hidden: Vec<_> = near.filter_map(|name| within(from, to, *name)).collect();
+    hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut parts, mut start) = (Vec::new(), 0.0);
+    for (enter, leave) in hidden.into_iter().chain([(1.0, 1.0)]) {
+        if enter > start {
+            parts.push([from.lerp(to, start), from.lerp(to, enter)]);
+        }
+        start = leave.max(start);
+    }
+    let long = |part: &[Pos2; 2]| part[0].distance(part[1]) >= least;
+    if parts.iter().any(long) {
+        parts.retain(long);
+    }
+    parts
+}
+
+/// The part of a line that is in a rectangle, from 0 at its start to 1 at its end.
+fn within(from: Pos2, to: Pos2, rect: Rect) -> Option<(f32, f32)> {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for (at, by, range) in [(from.x, to.x - from.x, rect.x_range()), (from.y, to.y - from.y, rect.y_range())] {
+        if by == 0.0 {
+            if !range.contains(at) {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((range.min - at) / by, (range.max - at) / by);
+        (enter, leave) = (enter.max(a.min(b)), leave.min(a.max(b)));
+    }
+    (enter < leave).then_some((enter, leave))
 }
 
 /// The nearest node in a direction, where one that is further to the side counts as further away.

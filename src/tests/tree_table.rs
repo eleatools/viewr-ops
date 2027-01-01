@@ -331,3 +331,49 @@ fn a_million_rows() {
     }
     println!("a million rows, all chosen: {:?} a frame", start.elapsed() / 10);
 }
+
+#[test]
+fn a_row_and_its_arrow_are_named_by_the_first_cell_or_by_the_app() {
+    use viewr::egui::accesskit::Role;
+    // What the rows and the arrows are called.
+    let names = |cells: fn(&mut TreeRow<'_, '_>)| {
+        let ctx = with(Theme::default());
+        ctx.enable_accesskit();
+        let mut out = None;
+        for time in [0.0, 1.0] {
+            let input = RawInput { time: Some(time), ..Default::default() };
+            let columns = [Column::new("Name"), Column::new("Size")];
+            let (mut chosen, mut closed) = (None, BTreeSet::new());
+            let mut drawn = ctx.run_ui(input, |ui| {
+                let tree = TreeTable::new(&columns, NAMES.len(), |i| NAMES[i].1).key(|i| i).height(380.0);
+                _ = tree.select(&mut chosen).closed(&mut closed).show(ui, cells);
+            });
+            drawn.textures_delta.clear();
+            out = Some(drawn);
+        }
+        let nodes = out.unwrap().platform_output.accesskit_update.unwrap().nodes;
+        let of = |role| {
+            let all = nodes.iter().filter(move |(_, node)| node.role() == role);
+            // In no order of their own.
+            all.map(|(_, node)| node.label().unwrap_or_default().to_owned()).collect::<BTreeSet<_>>().into_iter().collect::<String>()
+        };
+        (of(Role::Row), of(Role::DisclosureTriangle))
+    };
+    let expected = ("abcdefgh".to_owned(), "abg".to_owned());
+    let text = names(|row| {
+        row.text(NAMES[row.index()].0);
+        row.text("size");
+    });
+    assert_eq!(text, expected);
+    let cell = names(|row| {
+        row.name(NAMES[row.index()].0);
+        row.cell(|ui| _ = ui.button("x"));
+        row.text("size");
+    });
+    assert_eq!(cell, expected);
+    let both = names(|row| {
+        row.name(NAMES[row.index()].0);
+        row.text("another");
+    });
+    assert_eq!(both, expected, "the app counts most");
+}

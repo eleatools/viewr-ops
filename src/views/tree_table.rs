@@ -162,6 +162,8 @@ pub struct TreeRow<'r, 't> {
     /// Whether it is open, when there is something inside it that can be hidden.
     open: Option<bool>,
     first: bool,
+    /// What it is called, when your app says so.
+    name: Option<String>,
     toggled: bool,
     id: Id,
 }
@@ -171,17 +173,27 @@ impl TreeRow<'_, '_> {
     pub fn index(&self) -> usize {
         self.index
     }
+    /// Names the row, and the arrow that opens it, for a screen reader. Without it, that is the text of the first cell. Call this before
+    /// that cell, when you fill it with a [`cell`](Self::cell).
+    pub fn name(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.row.name(&name);
+        self.name = Some(name);
+    }
     /// Fills a cell with text on one line.
     pub fn text(&mut self, text: impl Into<String>) {
         let text = text.into();
         if !std::mem::take(&mut self.first) {
             return self.row.text(text);
         }
-        self.branch(&text, |ui| _ = Highlight::new(&text, []).truncate().show(ui));
+        if self.name.is_none() {
+            self.name(&text);
+        }
+        self.branch(|ui| _ = Highlight::new(&text, []).truncate().show(ui));
     }
     /// Fills a cell with components of your own, side by side.
     pub fn cell<R>(&mut self, contents: impl FnOnce(&mut Ui) -> R) -> R {
-        if std::mem::take(&mut self.first) { self.branch("", contents) } else { self.row.cell(contents) }
+        if std::mem::take(&mut self.first) { self.branch(contents) } else { self.row.cell(contents) }
     }
     /// A menu that opens when the row is clicked with the secondary button.
     pub fn menu(&mut self, items: impl FnOnce(&mut Ui)) {
@@ -189,8 +201,9 @@ impl TreeRow<'_, '_> {
     }
 
     /// The first cell, after its arrow.
-    fn branch<R>(&mut self, name: &str, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    fn branch<R>(&mut self, contents: impl FnOnce(&mut Ui) -> R) -> R {
         let (t, s, open, id) = (self.t, self.s, self.open, self.id);
+        let name = self.name.as_deref().unwrap_or_default();
         let indent = t.scaled(s.indent) * self.depth.min(DEEPEST) as f32;
         let (toggled, out) = self.row.cell(|ui| {
             let room = t.scaled(s.arrow_room);
@@ -371,7 +384,7 @@ impl<K: Ord + Clone + Hash + Debug + Send + Sync + 'static> TreeTable<'_, K> {
             let key = (self.key)(index);
             let open = self.closed.as_ref().filter(|_| self.parent(index)).map(|closed| !closed.contains(&key));
             let (depth, id) = ((self.depth)(index), id.with(("arrow", key)));
-            let mut cells = TreeRow { row: cells, t, s: &s, index, depth, open, first: true, toggled: false, id };
+            let mut cells = TreeRow { row: cells, t, s: &s, index, depth, open, first: true, name: None, toggled: false, id };
             row(&mut cells);
             if cells.toggled {
                 toggled = Some(index);

@@ -1,15 +1,12 @@
-use super::{ACCENT, Changes, Demo, Height, Own, TOOLTIPS, WALKS, WALKS_CODE, clock, clock_code, clock_option, walks};
+use super::{ACCENT, Changes, Demo, Height, Live, Own, TOOLTIPS, WALKS, WALKS_CODE, clock, clock_code, clock_option, walks};
 use crate::{
     code::{Chain, function, with},
     samples::logs::{Message, message},
 };
-use std::time::Duration;
 use viewr::{MenuItem, Switch, TextInput, egui::Ui};
 use viewr_ops::Stream;
 
 const RECORDED: usize = 5000;
-/// How long there is between two new lines, in seconds.
-const PAUSE: f64 = 0.7;
 
 const FOUND: &str = "|i| {
             let found = messages[i].text.match_indices(find);
@@ -23,9 +20,7 @@ const MENU: &str = "|ui, line| {
 
 pub struct StreamDemo {
     messages: Vec<Message>,
-    /// When the last line came, in seconds.
-    last: f64,
-    live: bool,
+    live: Live,
     times: bool,
     ahead: bool,
     sources: bool,
@@ -44,8 +39,7 @@ impl Default for StreamDemo {
     fn default() -> Self {
         Self {
             messages: (0..RECORDED).map(message).collect(),
-            last: 0.0,
-            live: true,
+            live: Live::new(true),
             times: true,
             ahead: false,
             sources: true,
@@ -64,13 +58,8 @@ impl Default for StreamDemo {
 
 impl Demo for StreamDemo {
     fn show(&mut self, ui: &mut Ui) -> String {
-        if self.live {
-            let now = ui.input(|i| i.time);
-            if now - self.last >= PAUSE {
-                self.messages.push(message(self.messages.len()));
-                self.last = now;
-            }
-            ui.ctx().request_repaint_after(Duration::from_secs_f64(PAUSE));
+        if self.live.comes(ui) {
+            self.messages.push(message(self.messages.len()));
         }
         let (messages, find) = (&self.messages, &self.find);
         let mut stream = Stream::new(messages.len(), |i| &messages[i].text);
@@ -106,7 +95,7 @@ impl Demo for StreamDemo {
     }
 
     fn options(&mut self, ui: &mut Ui) {
-        Switch::new(&mut self.live, "New lines keep coming").show(ui);
+        Switch::new(&mut self.live.on, "New lines keep coming").show(ui);
         Switch::new(&mut self.times, "Times").show(ui);
         if self.times {
             clock_option(ui, &mut self.ahead);

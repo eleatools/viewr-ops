@@ -68,9 +68,12 @@ pub struct Sequence<'a, K = usize> {
     status: Of<'a, Option<Status>>,
     color: Of<'a, Option<Color32>>,
     tooltip: Of<'a, String>,
-    key: Box<dyn Fn(usize) -> K + 'a>,
+    /// Given the place of a message, and how many were dropped before the first.
+    key: Box<dyn Fn(usize, usize) -> K + 'a>,
     selected: Option<&'a mut Option<K>>,
     menu: Option<Items<'a, K>>,
+    follow: Option<&'a mut bool>,
+    dropped: usize,
     range: Option<Span>,
     height: Option<f32>,
     empty: String,
@@ -117,9 +120,11 @@ impl<'a> Sequence<'a> {
             status: None,
             color: None,
             tooltip: None,
-            key: Box::new(|i| i),
+            key: Box::new(|i, dropped| i + dropped),
             selected: None,
             menu: None,
+            follow: None,
+            dropped: 0,
             range: None,
             height: None,
             empty: String::new(),
@@ -132,7 +137,8 @@ impl<'a> Sequence<'a> {
 }
 
 impl<'a, K> Sequence<'a, K> {
-    /// The key your app knows a message by, given its index. Call this before [`select`](Self::select) and [`menu`](Self::menu).
+    /// The key your app knows a message by, given its index. By default, that is its number, counted from the first message there ever
+    /// was. Call this before [`select`](Self::select) and [`menu`](Self::menu).
     pub fn key<L>(self, key: impl Fn(usize) -> L + 'a) -> Sequence<'a, L> {
         Sequence {
             participants: self.participants,
@@ -144,9 +150,11 @@ impl<'a, K> Sequence<'a, K> {
             status: self.status,
             color: self.color,
             tooltip: self.tooltip,
-            key: Box::new(key),
+            key: Box::new(move |i, _| key(i)),
             selected: None,
             menu: None,
+            follow: self.follow,
+            dropped: self.dropped,
             range: self.range,
             height: self.height,
             empty: self.empty,
@@ -189,6 +197,17 @@ impl<'a, K> Sequence<'a, K> {
     /// A menu that opens when a message is clicked with the secondary button, which chooses it too. `items` is given its key.
     pub fn menu(mut self, items: impl FnMut(&mut Ui, &K) + 'a) -> Self {
         self.menu = Some(Box::new(items));
+        self
+    }
+    /// Keeps the newest message in view while this is true, for messages that come in live. It becomes false when the user scrolls away or
+    /// chooses a message, and true again at the end, where a button goes that says how many came since.
+    pub fn follow(mut self, follow: &'a mut bool) -> Self {
+        self.follow = Some(follow);
+        self
+    }
+    /// How many older messages your app has dropped. With it, the messages in view stay in place when more are.
+    pub fn dropped(mut self, dropped: usize) -> Self {
+        self.dropped = dropped;
         self
     }
     /// Shows only the messages in this range, such as that of a [`Timeline`](crate::Timeline). `None` is all of them. The messages must be
@@ -283,19 +302,21 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
         let across = needed > free(high(needed > free(false)));
         let bottom = (outer.bottom() - if across { room } else { 0.0 }).max(below + 1.0);
 
-        let (mut selected, mut items) = (self.selected.take(), self.menu.take());
+        let (mut selected, mut items, own) = (self.selected.take(), self.menu.take(), self.follow.take());
         let rows = Rows {
             id,
             view: Rect::from_min_max(pos2(outer.left(), below), pos2(outer.right(), bottom)),
             height: row,
             count: self.count,
             shown,
-            dropped: 0,
-            key: &*self.key,
+            dropped: self.dropped,
+            key: &|i| (self.key)(i, self.dropped),
             text: &|i| self.say(i),
             sideways: across,
         };
-        let moved = rows.go(ui, &c, &mut selected, &items, &mut false);
+        // Messages that were recorded start at the first one.
+        let mut follow = own.is_some() && rows.follows(ui, &own);
+        let moved = rows.go(ui, &c, &mut selected, &items, &mut follow);
         let (r, body) = (&moved.r, moved.body);
 
         let view = Rect::from_min_max(
@@ -340,6 +361,9 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
                 draw::nothing(ui, t, body, &self.empty);
             }
             draw::focus(ui, t, r, body);
+        }
+        if own.is_some() {
+            rows.resume(ui, t, &moved, follow, own);
         }
         let there = |key: &K| rows.place(ui, id.with("menu"), key).is_some();
         menu(ui, r, moved.asked.map(rows.key), there, &mut items);
@@ -394,7 +418,8 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
         };
         let behind = inside(ui, body);
         for i in seen.clone() {
-            behind.painter().add(t.row(place(i), i, moved.chosen == Some(i), moved.hovered == Some(i) && selects));
+            // By its number, so that stripes stay with their messages when older ones are dropped.
+            behind.painter().add(t.row(place(i), i + self.dropped, moved.chosen == Some(i), moved.hovered == Some(i) && selects));
         }
         self.names(ui, t, s, columns, head);
         let front = inside(ui, columns.view.intersect(body));

@@ -226,3 +226,47 @@ fn large_graphs() {
         );
     }
 }
+
+/// Where the names are, and the lines, of a graph in the middle of the window.
+fn names_and_lines(shapes: &[ClippedShape]) -> (Vec<Rect>, Vec<[Pos2; 2]>) {
+    let name = |s: &ClippedShape| if let Shape::Text(t) = &s.shape { Some(Rect::from_min_size(t.pos, t.galley.size())) } else { None };
+    let line = |s: &ClippedShape| if let Shape::LineSegment { points, .. } = &s.shape { Some(*points) } else { None };
+    (shapes.iter().filter_map(name).collect(), shapes.iter().filter_map(line).collect())
+}
+
+#[test]
+fn links_stop_beside_the_names_and_nothing_is_painted_behind_those() {
+    let links: Vec<_> = (0..40).flat_map(|i| [(i, (i * 7 + 1) % 40), (i, (i * 3 + 2) % 40)]).filter(|(a, b)| a != b).collect();
+    let t = Theme::default();
+    let ctx = with(t.clone());
+    let mut shapes = Vec::new();
+    for time in 0..40 {
+        shapes = frame(&ctx, time as f64, vec![], |ui| {
+            _ = Graph::new(40, |i| format!("node {i}")).links(links.len(), |i| links[i]).show(ui);
+        });
+    }
+    let (names, lines) = names_and_lines(&shapes);
+    assert!(names.len() > 5 && lines.len() > links.len(), "some are cut: {} names, {} lines", names.len(), lines.len());
+    for [from, to] in lines {
+        for i in 0..=100 {
+            let at = from.lerp(to, i as f32 / 100.0);
+            assert!(!names.iter().any(|name| name.contains(at)), "{from:?} {to:?}");
+        }
+    }
+    assert!(!any_rect(&shapes, |r| names.iter().any(|name| r.rect.contains_rect(*name) && r.fill.a() > 0 && r.rect.height() < 40.0)));
+}
+
+#[test]
+fn a_name_on_top_of_something_has_a_ground_of_its_own() {
+    // So many in so little room that the name of the chosen one is in the way of others.
+    let ctx = with(Theme::default());
+    let mut shapes = Vec::new();
+    for time in 0..40 {
+        shapes = frame(&ctx, time as f64, vec![], |ui| {
+            _ = Graph::new(200, |i| format!("the name of node {i}")).select(&mut Some(0)).height(100.0).show(ui);
+        });
+    }
+    let raised = Theme::default().palette.raised;
+    assert!(any_rect(&shapes, |r| r.fill == raised));
+    assert!(texts(&shapes).contains(&"the name of node 0".to_owned()));
+}

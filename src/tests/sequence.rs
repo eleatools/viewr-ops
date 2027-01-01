@@ -202,3 +202,39 @@ fn a_million_messages() {
     }
     println!("a million messages: {:?} a frame", start.elapsed() / 50);
 }
+
+#[test]
+fn it_follows_new_messages_only_when_the_app_asks_for_it() {
+    let ctx = with(Theme::default());
+    let (mut time, mut chosen) = (0.0, None);
+    let mut draw = |count: usize, dropped: usize, follow: Option<&mut bool>, input: Vec<Event>| {
+        time += 1.0;
+        let (mut follow, chosen) = (follow, &mut chosen);
+        let shapes = frame(&ctx, time, input, |ui| {
+            let sequence = Sequence::new(&WHO, count, ends).label(|i| format!("message {}", i + dropped)).dropped(dropped);
+            let sequence = if let Some(follow) = &mut follow { sequence.follow(follow) } else { sequence };
+            _ = sequence.select(chosen).height(300.0).show(ui);
+        });
+        texts(&shapes).into_iter().filter(|t| t.starts_with("message") || t.starts_with('↓')).collect::<Vec<_>>()
+    };
+    let plain = draw(1000, 0, None, vec![]);
+    assert!(plain[0] == "message 0" && !plain.iter().any(|t| t.starts_with('↓')), "{plain:?}");
+
+    let mut follow = true;
+    assert_eq!(draw(1000, 0, Some(&mut follow), vec![]).last().unwrap(), "message 999");
+    assert_eq!(draw(1005, 0, Some(&mut follow), vec![]).last().unwrap(), "message 1004");
+    draw(1005, 0, Some(&mut follow), vec![Event::PointerMoved(pos2(300.0, 100.0))]);
+    draw(1005, 0, Some(&mut follow), wheel(200.0));
+    for _ in 0..20 {
+        draw(1005, 0, Some(&mut follow), vec![]);
+    }
+    assert!(!follow, "the user went elsewhere, and the app is told");
+    let away = draw(1005, 0, Some(&mut follow), vec![]);
+    assert_eq!(away.last().unwrap(), "↓");
+    // Others come and the oldest go, while what is in view stays.
+    let later = draw(1005, 100, Some(&mut follow), vec![]);
+    assert_eq!(later[..later.len() - 1], away[..away.len() - 1]);
+    assert_eq!(later.last().unwrap(), "↓ 100");
+    follow = true;
+    assert_eq!(draw(1005, 100, Some(&mut follow), vec![]).last().unwrap(), "message 1104");
+}
