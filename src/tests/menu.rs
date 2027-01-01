@@ -13,7 +13,7 @@ struct App {
     copied: Option<u32>,
 }
 
-const VIEWS: [&str; 4] = ["Stream", "Timeline", "Graph", "Sequence"];
+const VIEWS: [&str; 5] = ["Stream", "Timeline", "Graph", "Sequence", "Diff"];
 
 impl App {
     fn new(view: usize) -> Self {
@@ -56,6 +56,11 @@ impl App {
                 let sequence = Sequence::new(&["a", "b"], count, |_| (0, 1)).label(|i| format!("item {}", items[i])).key(key);
                 let sequence = sequence.select(chosen).height(300.0);
                 _ = if *menus { sequence.menu(&mut menu) } else { sequence }.show(ui);
+            }
+            4 => {
+                let diff = Diff::new(count, |i| (Some(i), None)).texts(|i| format!("item {}", items[i]), |_| "").key(key);
+                let diff = diff.select(chosen).height(300.0);
+                _ = if *menus { diff.menu(&mut menu) } else { diff }.show(ui);
             }
             _ => {
                 let graph = Graph::new(count, |i| format!("item {}", items[i])).key(key).select(chosen);
@@ -141,7 +146,7 @@ fn it_stays_with_its_item_while_others_come_and_go() {
 fn beside_the_items_there_is_none_and_the_choice_stays() {
     each(|app, name| {
         app.chosen = Some(1);
-        let beside = [pos2(500.0, 90.0), pos2(800.0, 15.0), pos2(20.0, 200.0), pos2(500.0, 280.0)][app.view];
+        let beside = [pos2(500.0, 90.0), pos2(800.0, 15.0), pos2(20.0, 200.0), pos2(500.0, 280.0), pos2(500.0, 280.0)][app.view];
         assert_eq!(app.open(beside), None, "{name}");
         assert_eq!(app.chosen, Some(1), "{name}");
         // Also when that of an item is open.

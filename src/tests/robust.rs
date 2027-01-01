@@ -65,7 +65,7 @@ struct Kept {
     own: Option<u64>,
 }
 
-const VIEWS: usize = 9;
+const VIEWS: usize = 10;
 
 /// Gives a view sizes that no one would choose, when the app has its own.
 macro_rules! odd {
@@ -180,6 +180,15 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             let sequence = if own.is_some() { sequence.tooltip(name) } else { sequence };
             let sequence = if own.is_some() { sequence.follow(&mut kept.follow) } else { sequence };
             _ = sequence.dropped(kept.dropped).range(kept.range).select(&mut kept.line).menu(items).show(ui);
+        }
+        8 => {
+            // Places that do not fit together, and some that are as far away as can be.
+            let lines =
+                |i: usize| [(Some(i), Some(i)), (Some(i), None), (None, Some(usize::MAX)), (None, None), (Some(0), Some(i * 7))][i % 5];
+            let diff = odd!(sized!(Diff::new(count, lines).texts(name, |line| name(line / 2))), own, line_gap between side);
+            let diff = diff.names(name(1), name(4)).controls(controls).highlight(|i| (vec![i % 3..2, 0..99], vec![1..usize::MAX, i..3]));
+            let diff = if own.is_some() { diff.tooltip(name) } else { diff };
+            _ = diff.select(&mut kept.line).menu(items).show(ui);
         }
         6 => {
             let side = count.min(300);

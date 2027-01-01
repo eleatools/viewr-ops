@@ -19,6 +19,7 @@
 //! - [`Sequence`]: messages between participants, in order.
 //! - [`Stream`]: a live log.
 //! - [`TreeTable`]: a table of nested rows, such as a process tree.
+//! - [`Diff`]: what changed between two versions of a text.
 //! - [`HexView`]: the bytes of a file, memory or a packet.
 //! - [`Matrix`]: a heat map by row and column.
 //! - [`Graph`]: nodes and the links between them.
@@ -64,9 +65,9 @@ mod views;
 pub use shared::{Axis, AxisPart, Controls, DataColors, Span};
 pub use viewr;
 pub use views::{
-    ActivityBar, ActivityBarSizes, Events, Extremes, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart, LineChartResponse,
-    LineChartSizes, Link, Matrix, MatrixSizes, Region, Sequence, SequenceSizes, Stream, StreamSizes, Threshold, Timeline, TimelineResponse,
-    TimelineSizes, TreeRow, TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
+    ActivityBar, ActivityBarSizes, Diff, DiffSizes, Events, Extremes, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart,
+    LineChartResponse, LineChartSizes, Link, Matrix, MatrixSizes, Region, Sequence, SequenceSizes, Stream, StreamSizes, Threshold,
+    Timeline, TimelineResponse, TimelineSizes, TreeRow, TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
 };
 
 #[cfg(test)]

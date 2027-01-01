@@ -5,8 +5,8 @@ use crate::{
     demos::{Demo, Look},
 };
 use viewr::{
-    Badge, Button, Card, Grid, Palette, Status, Style,
-    egui::{Rect, RichText, Sense, Ui, Vec2, pos2},
+    Badge, Button, Card, Fonts, Grid, Palette, Status, Style,
+    egui::{FontId, Rect, RichText, Sense, Ui, Vec2, pos2},
     theme,
 };
 
@@ -16,10 +16,17 @@ const HELLO: &str = include_str!("../../examples/hello.rs");
 /// The narrowest a card of this page gets.
 const CARD: f32 = 340.0;
 /// The size of the name and of the line under it, as a part of ordinary text.
-const TITLE: f32 = 3.6;
+const TITLE: f32 = 4.5;
 const LEAD: f32 = 1.35;
 /// The widest that line gets.
 const LEAD_WIDTH: f32 = 680.0;
+/// The weight of the name.
+const BOLD: f32 = 700.0;
+
+/// The name of viewr-ops, in this size and the same font whatever the theme has.
+pub fn name(size: f32) -> RichText {
+    RichText::new("viewr-ops").font(FontId::new(size, Fonts::plex().text)).variation(b"wght", BOLD).strong()
+}
 
 /// The icon in the colours of the theme, as high as this: the bars of an activity bar. The browser shows the same from `web/icon.svg`, on
 /// whose square of 32 the lengths here are.
@@ -66,8 +73,8 @@ fn hello() -> String {
 
 pub fn show(ui: &mut Ui, look: &mut Look, together: &mut dyn Demo) {
     let t = theme(ui);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("viewr-ops").size(t.text_size * TITLE).strong());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(name(t.text_size * TITLE));
         Badge::new(version()).status(Status::Info).show(ui);
     });
     ui.scope(|ui| {

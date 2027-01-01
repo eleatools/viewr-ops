@@ -4,7 +4,7 @@
 
 viewr-ops is a set of [egui](https://github.com/emilk/egui) views for tools that monitor and investigate systems: log viewers, monitoring dashboards, security and incident analysis, packet and file inspectors, and debuggers.
 
-It has timelines, metric charts, live logs, sequence diagrams, process trees, hex views, heat maps and network graphs. They handle millions of events, work together, and are built on [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
+It has timelines, metric charts, live logs, sequence diagrams, process trees, diffs, hex views, heat maps and network graphs. They handle millions of events, work together, and are built on [viewr](https://github.com/eleatools/viewr), a set of components for forms, tables, menus and windows.
 
 **[Try every view in your browser](https://eleatools.github.io/viewr-ops/)**: change its options and its theme, and copy the code.
 
@@ -24,6 +24,7 @@ Timeline::new(&lanes).axis(Axis::clock()).range(&mut shown).select(&mut chosen).
 | `Stream` | A live log that follows the newest line and marks what a search found | Messages of services |
 | `Sequence` | Messages between participants, in order | The packets of a connection, calls between services |
 | `TreeTable` | A table of nested rows, of which one or several can be chosen | A process tree, the fields of a packet |
+| `Diff` | What changed between two versions of a text, side by side | A configuration before and after, the output of two hosts |
 | `HexView` | Bytes with named regions | A file, memory, a packet |
 | `Matrix` | A heat map by row and column | Failed logins by day and hour |
 | `Graph` | Nodes and the links between them | Which host talks to which |
@@ -88,7 +89,7 @@ With `Timeline` and `LineChart`, check `moved` instead. `Stream` follows by itse
     cargo run --example investigation
 
 - [`hello`](examples/hello.rs): the smallest app.
-- [`investigation`](examples/investigation.rs): a security investigation, from failed logins to the hosts involved.
+- [`investigation`](examples/investigation.rs): a security investigation, from failed logins to the hosts involved and what was changed on them.
 - [`metrics`](examples/metrics.rs): a monitoring dashboard with load, processes and messages.
 - [`packets`](examples/packets.rs): a packet inspector with fields and bytes.
 - [`activity`](examples/activity.rs): `ActivityBar` over live events, a clock change and memory, and the data colours in every palette.

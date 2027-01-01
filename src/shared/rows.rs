@@ -45,6 +45,7 @@ pub(crate) struct Moved<K> {
     pub top: f64,
     pub chosen: Option<usize>,
     pub hovered: Option<usize>,
+    pub clicked: Option<usize>,
     /// The one whose menu was asked for.
     pub asked: Option<usize>,
     /// Whether the app or the keys chose another one, which is to be brought into view.
@@ -101,7 +102,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Rows<'_, K> {
         }
 
         let selects = selected.is_some();
-        let (mut any, mut brought, mut opened) = (false, false, None);
+        let (mut any, mut brought, mut opened, mut clicked) = (false, false, None, None);
         let chosen_key = selected.as_ref().and_then(|s| (**s).clone());
         let mut chosen = chosen_key.as_ref().and_then(|key| self.place(ui, id, key));
         // The row of an item, when it has one.
@@ -146,6 +147,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Rows<'_, K> {
         if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
             c.focus(&r);
             let at = item_at(at.y);
+            clicked = at;
             if selects {
                 chosen = at;
                 any |= choose(at.map(self.key), selected);
@@ -168,7 +170,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Rows<'_, K> {
             d.insert_temp(known_id, chosen.map(self.key));
             d.insert_temp(top_id, top + base);
         });
-        Moved { r, body, extent, top, chosen, hovered, asked, brought, selected: any, opened }
+        Moved { r, body, extent, top, chosen, hovered, clicked, asked, brought, selected: any, opened }
     }
 
     /// Whether the last row is kept in view: as the app says, or else as it was before.

@@ -53,6 +53,7 @@ macro_rules! controls {
 }
 
 mod activity_bar;
+mod diff;
 mod graph;
 mod hex_view;
 mod line_chart;
@@ -63,6 +64,7 @@ mod timeline;
 mod tree_table;
 
 pub use activity_bar::{ActivityBar, ActivityBarSizes};
+pub use diff::{Diff, DiffSizes};
 pub use graph::{Graph, GraphSizes};
 #[cfg(test)]
 pub(crate) use graph::{LINKED, placed};
@@ -87,7 +89,7 @@ use viewr::{
 pub struct ViewResponse<K> {
     /// The user chose something else, or nothing.
     pub selected: bool,
-    /// What was double-clicked, or what was chosen when Enter was pressed.
+    /// What was double-clicked, or what was chosen when Enter was pressed. In a [`Diff`], also lines left out that were clicked.
     pub opened: Option<K>,
 }
 

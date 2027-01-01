@@ -1,6 +1,6 @@
 use super::{
-    Demo, activity_bar::ActivityBarDemo, graph::GraphDemo, hex_view::HexViewDemo, line_chart::LineChartDemo, matrix::MatrixDemo,
-    sequence::SequenceDemo, stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
+    Demo, activity_bar::ActivityBarDemo, diff::DiffDemo, graph::GraphDemo, hex_view::HexViewDemo, line_chart::LineChartDemo,
+    matrix::MatrixDemo, sequence::SequenceDemo, stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
 };
 
 /// A view with its page.
@@ -32,7 +32,7 @@ macro_rules! part {
     };
 }
 
-pub const PARTS: [Part; 10] = [
+pub const PARTS: [Part; 11] = [
     part!(
         "Together",
         "Combined",
@@ -81,6 +81,13 @@ pub const PARTS: [Part; 10] = [
         TreeTableDemo,
         ["struct.TreeTable", "struct.TreeRow"],
         "A table of nested rows, such as a process tree. The left and right arrows close and open a row."
+    ),
+    part!(
+        "Diff",
+        "Details",
+        DiffDemo,
+        ["struct.Diff"],
+        "What changed between two versions of a text, such as a configuration before and after. Click the dots to see the lines left out, click a row to choose it, and right-click it for its menu."
     ),
     part!(
         "Hex view",

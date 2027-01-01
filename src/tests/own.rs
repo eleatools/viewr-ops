@@ -84,6 +84,9 @@ fn every_size_changes_what_is_drawn() {
         SequenceSizes { participant row_gap side between line arrow status }
         pos2(-9.0, -9.0), sequence(&["a", "b", "c"]), sequence(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
     );
+    every_size_counts!(DiffSizes { line_gap between side } pos2(-9.0, -9.0), |ui, change| {
+        _ = Diff::new(5, |i| (Some(i), (i % 2 == 0).then_some(i))).texts(|_| "old", |_| "new").sizes(change).show(ui);
+    });
     let columns = [Column::new("Name")];
     every_size_counts!(TreeTableSizes { indent arrow_room arrow arrow_line } pos2(-9.0, -9.0), |ui, change| {
         TreeTable::new(&columns, 3, |i| i).closed(&mut Default::default()).sizes(change).show(ui, |row| row.text("text"));
@@ -191,6 +194,8 @@ fn an_app_can_say_something_else_about_an_item_or_nothing() {
         assert_eq!(said(pos2(300.0, 10.0), stream), expected, "a line");
         let calls = |ui: &mut Ui| _ = Sequence::new(&["a", "b"], 3, |_| (0, 1)).tooltip(|_| own).show(ui);
         assert_eq!(said(pos2(300.0, 40.0), calls), expected, "a message");
+        let diff = |ui: &mut Ui| _ = Diff::new(3, |i| (Some(i), None)).tooltip(|_| own).show(ui);
+        assert_eq!(said(pos2(300.0, 10.0), diff), expected, "a row");
         let hex = |ui: &mut Ui| _ = HexView::new(99, |i| Some(i as u8)).tooltip(|_| own).show(ui);
         assert_eq!(said(pos2(200.0, 10.0), hex), expected, "a byte");
         let cells = |ui: &mut Ui| _ = Matrix::new(2, 2, |_, _| 1.0).tooltip(|_, _| own).show(ui);
@@ -234,9 +239,9 @@ struct App<'a> {
     now: Changed,
 }
 
-const VIEWS: [&str; 8] = ["ActivityBar", "Timeline", "LineChart", "Stream", "HexView", "Matrix", "Sequence", "Graph"];
+const VIEWS: [&str; 9] = ["ActivityBar", "Timeline", "LineChart", "Stream", "HexView", "Matrix", "Sequence", "Diff", "Graph"];
 /// A place in each view where there is something, and one beside it.
-const ON: [Pos2; 8] = [
+const ON: [Pos2; 9] = [
     pos2(450.0, 20.0),
     pos2(500.0, 15.0),
     pos2(500.0, 60.0),
@@ -244,6 +249,7 @@ const ON: [Pos2; 8] = [
     pos2(200.0, 10.0),
     pos2(100.0, 10.0),
     pos2(300.0, 40.0),
+    pos2(300.0, 10.0),
     pos2(500.0, 160.0),
 ];
 
@@ -276,6 +282,7 @@ impl<'a> App<'a> {
                 let sequence = Sequence::new(&["a"], 9, |_| (0, 0)).select(&mut now.item).controls(change);
                 now.opened |= sequence.show(ui).opened.is_some();
             }
+            7 => now.opened |= Diff::new(9, |i| (Some(i), None)).select(&mut now.item).controls(change).show(ui).opened.is_some(),
             _ => now.opened |= Graph::new(1, |_| "").select(&mut now.item).controls(change).show(ui).opened.is_some(),
         });
         assert!(!shapes.is_empty());
@@ -380,7 +387,7 @@ fn other_keys_can_be_chosen_also_digits_that_need_shift() {
         (c.up, c.down) = (vec![], vec![Key::Num1, Key::L]);
         c.everything = vec![Key::Num0];
     };
-    for (view, name) in VIEWS.iter().enumerate().take(7) {
+    for (view, name) in VIEWS.iter().enumerate().take(8) {
         let mut app = App::new(view, &change);
         app.click(1);
         for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {

@@ -377,3 +377,32 @@ fn a_row_and_its_arrow_are_named_by_the_first_cell_or_by_the_app() {
     });
     assert_eq!(both, expected, "the app counts most");
 }
+
+#[test]
+fn a_scroll_bar_can_be_pressed_while_the_rows_disappear() {
+    use viewr::egui::style::ScrollStyle;
+    const SIDE: f32 = 300.0;
+    for bars in [ScrollStyle::floating(), ScrollStyle::thin(), ScrollStyle::solid()] {
+        // At once, or while the bar fades away.
+        for (left, late) in (0..3).flat_map(|left| [0.0, 0.03, 0.06].map(|late| (left, late))) {
+            for (text, y) in [1.0, 14.0].into_iter().flat_map(|text| [3.0, 40.0, 100.0, 290.0].map(|y| (text, y))) {
+                let (ctx, at) = (with(Theme::default().text_size(text)), pos2(SIDE - 4.0, y));
+                let draw = |time, count, events| {
+                    frame(&ctx, time, events, |ui| {
+                        ui.spacing_mut().scroll = bars;
+                        ui.set_max_width(SIDE);
+                        TreeTable::new(&[Column::new("name")], count, |_| 0).height(SIDE).show(ui, |row| row.text("a row"));
+                    });
+                };
+                for time in 0..3 {
+                    draw(f64::from(time), 500, vec![Event::PointerMoved(at)]);
+                }
+                if late > 0.0 {
+                    draw(3.0, left, vec![]);
+                }
+                draw(3.0 + late, left, button(at, true));
+                draw(3.1 + late, left, button(at, false));
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.
 
 - **`Sequence`:** a new view, for messages between participants in order, such as the packets of a connection or the calls between services. It can follow new messages, as `Stream` does.
+- **`Diff`:** a new view, for what changed between two versions of a text, side by side, such as a configuration before and after.
 - **Nested events:** a `Timeline` shows events inside others, such as the calls that a request makes, each depth on a row of its own. Make them with `Events::nested`, and add to them with `push_nested`.
 - **Names for screen readers:** each row of a `TreeTable` is named by the text of its first cell, or by `row.name` when that is filled with components.
 - **Menus:** every view has `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is told which item it is for. In a `TreeTable`, each row has its own, with `row.menu`.
@@ -21,10 +22,11 @@ The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. 
 - **Density:** every view takes less room in a compact theme. Before, only `TreeTable` did.
 - **Style:** the rows of `Stream` and `HexView` have the stripes or lines of the style, `Stream` shows a status with the symbols of viewr, and its button to the newest line is one of viewr's.
 - **Scroll bars:** they look like those of egui, and follow `spacing.scroll` in its style.
+- **Fixed:** a `TreeTable` no longer stops the app when its scroll bar is pressed just as its last rows disappear.
 - **Fixed:** a view that was scrolled out of sight could make components after it lose what they keep, such as the keyboard.
 - **Fixed:** the names in a `Graph` no longer have a patch behind them that can be darker than what the graph is on. The links stop beside them instead.
 - **Fixed:** the Tab key no longer stops at scroll bars, and those of a very narrow `Matrix` no longer get in each other's way.
-- **viewr:** 0.2.5 or newer, which can be light or dark like the system. The views follow.
+- **viewr:** 0.2.7 or newer, which can be light or dark like the system. The views follow.
 
 ## 0.1.0 (2026-12-31)
 

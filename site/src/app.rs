@@ -7,7 +7,7 @@ use crate::{
 };
 use viewr::{
     Badge, Card, CopyButton, Dropdown, List, MenuBar, Page, Palette, Sidebar, Style, Switch, TextInput, Theme,
-    egui::{self, Align, Hyperlink, Layout, RichText, ScrollArea, Sense, Ui},
+    egui::{self, Align, Hyperlink, Layout, ScrollArea, Sense, Ui},
     show_notices, theme,
 };
 
@@ -98,13 +98,12 @@ impl Site {
         ui.spacing_mut().item_spacing.x = theme(ui).gap();
         let size = egui::TextStyle::Heading.resolve(ui.style()).size;
         intro::icon(ui, size * ICON);
-        let name = RichText::new("viewr-ops").size(size).strong();
-        let name = ui.add(egui::Label::new(name).selectable(false).sense(Sense::click()));
+        let name = ui.add(egui::Label::new(intro::name(size)).selectable(false).sense(Sense::click()));
         if name.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.shown = Shown::Intro;
         }
-        Badge::new(intro::version()).show(ui);
         if wide {
+            Badge::new(intro::version()).show(ui);
             ui.add_space(theme(ui).gap());
             self.quick_look(ui);
         }

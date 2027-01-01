@@ -3,6 +3,7 @@
 mod activity_bar;
 mod axis;
 mod colors;
+mod diff;
 mod graph;
 mod hex_view;
 mod line_chart;

@@ -16,6 +16,7 @@ fn draw(ctx: &Context, time: f64, view: usize, style: ScrollStyle, events: Vec<E
             0 => _ = Stream::new(1000, |i| format!("item {i}")).follow(&mut follow).height(HIGH).show(ui),
             1 => _ = HexView::new(16_000, |_| 0).per_row(16).height(HIGH).show(ui),
             3 => _ = Sequence::new(&["a", "b"], 1000, |_| (0, 1)).label(|i| format!("item {i}")).height(HIGH).show(ui),
+            4 => _ = Diff::new(1000, |i| (Some(i), Some(i))).height(HIGH).show(ui),
             2 => _ = Timeline::new(&lanes).whole(0..100).height(HIGH).show(ui),
             _ => _ = Matrix::new(1000, 40, |_, _| 1).between(0.0, 1.0).rows(|i| format!("item {i}")).height(HIGH).show(ui),
         }
@@ -23,7 +24,7 @@ fn draw(ctx: &Context, time: f64, view: usize, style: ScrollStyle, events: Vec<E
     texts(&shapes)
 }
 
-const VIEWS: usize = 5;
+const VIEWS: usize = 6;
 
 /// Every way in which egui can have its bars.
 fn looks() -> [ScrollStyle; 4] {

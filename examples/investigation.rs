@@ -7,7 +7,7 @@ mod looks;
 use eframe::egui;
 use looks::{Looks, noise};
 use viewr::{Card, MenuItem, Page, Split, Status, Theme};
-use viewr_ops::{ActivityBar, Axis, Events, Graph, Lane, Link, Matrix, Span, Stream, Timeline};
+use viewr_ops::{ActivityBar, Axis, Diff, Events, Graph, Lane, Link, Matrix, Span, Stream, Timeline};
 
 const SECOND: i128 = 1_000_000_000;
 const MINUTE: i128 = 60 * SECOND;
@@ -28,6 +28,13 @@ const LOGINS: usize = 0;
 const SESSIONS: usize = 1;
 const PROCESSES: usize = 2;
 const NETWORK: usize = 3;
+
+/// How web-1 lets people in, before and after the intruder changed it.
+const BEFORE: [&str; 5] = ["Port 22", "PermitRootLogin no", "PasswordAuthentication no", "MaxAuthTries 3", "LogLevel VERBOSE"];
+const AFTER: [&str; 5] = ["Port 22", "Port 2222", "PermitRootLogin yes", "PasswordAuthentication yes", "LogLevel QUIET"];
+/// Which lines belong together.
+const CHANGED: [(Option<usize>, Option<usize>); 6] =
+    [(Some(0), Some(0)), (None, Some(1)), (Some(1), Some(2)), (Some(2), Some(3)), (Some(3), None), (Some(4), Some(4))];
 
 struct Event {
     span: Span,
@@ -216,6 +223,16 @@ impl App {
     }
 }
 
+/// What the intruder changed on web-1.
+fn changed(ui: &mut egui::Ui) {
+    Diff::new(CHANGED.len(), |i| CHANGED[i])
+        .texts(|line| BEFORE[line], |line| AFTER[line])
+        .names("before", "after")
+        .height(ui.available_height())
+        .name("Changed settings")
+        .show(ui);
+}
+
 /// What can be done with an event, wherever it is shown.
 fn menu(ui: &mut egui::Ui, event: &Event, only: &mut Option<usize>) {
     if MenuItem::new("Copy").show(ui).clicked() {
@@ -247,7 +264,12 @@ impl eframe::App for App {
                     Split::columns("below").share(0.62).show(ui, |panes| {
                         panes.pane(|ui| Card::new("What happened").show(ui, |ui| self.timeline(ui)));
                         let list = self.only.map_or("Events", |lane| LANES[lane]);
-                        panes.pane(|ui| Card::new(list).show(ui, |ui| self.list(ui)));
+                        panes.pane(|ui| {
+                            Split::rows("right").share(0.5).show(ui, |panes| {
+                                panes.pane(|ui| Card::new(list).show(ui, |ui| self.list(ui)));
+                                panes.pane(|ui| Card::new("sshd_config on web-1").show(ui, changed));
+                            });
+                        });
                     });
                 });
             });
@@ -292,6 +314,7 @@ fn events() -> Vec<Event> {
     add(LOGINS, inside, 0, "maria logged in from 203.0.113.7".to_owned(), Some(Status::Error));
     add(SESSIONS, inside + 2 * SECOND, 88 * MINUTE, "maria on web-1 from 203.0.113.7".to_owned(), Some(Status::Error));
     add(PROCESSES, inside + 9 * MINUTE, 6 * MINUTE, "database shell".to_owned(), Some(Status::Warn));
+    add(PROCESSES, inside + 16 * MINUTE, 0, "sshd_config changed by maria".to_owned(), Some(Status::Error));
     add(PROCESSES, inside + 19 * MINUTE, 13 * MINUTE, "archive tool on /srv/customers".to_owned(), Some(Status::Error));
     add(NETWORK, inside + 34 * MINUTE, 22 * MINUTE, "upload to 198.51.100.20, 1.2 GB".to_owned(), Some(Status::Error));
     out.retain(|e| e.span.start() < WEEK.1);
