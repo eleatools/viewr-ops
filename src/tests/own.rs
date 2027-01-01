@@ -74,6 +74,16 @@ fn every_size_changes_what_is_drawn() {
     every_size_counts!(StreamSizes { line_gap between side sources } pos2(-9.0, -9.0), |ui, change| {
         _ = Stream::new(9, |i| i.to_string()).source(|_| FAR).sizes(change).show(ui);
     });
+    let sequence = |participants: &'static [&'static str]| {
+        move |ui: &mut Ui, change: &dyn Fn(&mut SequenceSizes)| {
+            let sequence = Sequence::new(participants, 5, |i| (i % 3, i % 2)).label(|_| "text").at(Axis::positions(), |i| i as i128);
+            _ = sequence.status(|_| Some(Status::Error)).sizes(change).show(ui);
+        }
+    };
+    every_size_counts!(
+        SequenceSizes { participant row_gap side between line arrow status }
+        pos2(-9.0, -9.0), sequence(&["a", "b", "c"]), sequence(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
+    );
     let columns = [Column::new("Name")];
     every_size_counts!(TreeTableSizes { indent arrow_room arrow arrow_line } pos2(-9.0, -9.0), |ui, change| {
         TreeTable::new(&columns, 3, |i| i).closed(&mut Default::default()).sizes(change).show(ui, |row| row.text("text"));
@@ -131,6 +141,8 @@ fn an_item_can_have_a_colour_of_its_own_and_the_others_keep_theirs() {
     for (some, color) in [(true, &own as &dyn Fn(usize) -> Option<Color32>), (false, &none)] {
         let stream = |ui: &mut Ui| _ = Stream::new(3, |i| i.to_string()).color(color).show(ui);
         assert_eq!(drawn_in(RED, stream), some, "a line");
+        let calls = |ui: &mut Ui| _ = Sequence::new(&["a", "b"], 3, |_| (0, 1)).color(color).status(|_| Some(Status::Ok)).show(ui);
+        assert_eq!(drawn_in(RED, calls), some, "a message");
         let hex = |ui: &mut Ui| _ = HexView::new(3, |i| Some(i as u8)).byte_color(|i| color(i as usize)).show(ui);
         assert_eq!(drawn_in(RED, hex), some, "a byte");
         let nodes = |ui: &mut Ui| _ = Graph::new(3, |i| i.to_string()).kinds(&["a"], |_| 0).color(color).show(ui);
@@ -177,6 +189,8 @@ fn an_app_can_say_something_else_about_an_item_or_nothing() {
         assert_eq!(said(pos2(500.0, 15.0), |ui| _ = Timeline::new(&lanes).whole(0..1000).show(ui)), expected, "an event");
         let stream = |ui: &mut Ui| _ = Stream::new(3, |i| i.to_string()).tooltip(|_| own).show(ui);
         assert_eq!(said(pos2(300.0, 10.0), stream), expected, "a line");
+        let calls = |ui: &mut Ui| _ = Sequence::new(&["a", "b"], 3, |_| (0, 1)).tooltip(|_| own).show(ui);
+        assert_eq!(said(pos2(300.0, 40.0), calls), expected, "a message");
         let hex = |ui: &mut Ui| _ = HexView::new(99, |i| Some(i as u8)).tooltip(|_| own).show(ui);
         assert_eq!(said(pos2(200.0, 10.0), hex), expected, "a byte");
         let cells = |ui: &mut Ui| _ = Matrix::new(2, 2, |_, _| 1.0).tooltip(|_, _| own).show(ui);
@@ -220,10 +234,18 @@ struct App<'a> {
     now: Changed,
 }
 
-const VIEWS: [&str; 7] = ["ActivityBar", "Timeline", "LineChart", "Stream", "HexView", "Matrix", "Graph"];
+const VIEWS: [&str; 8] = ["ActivityBar", "Timeline", "LineChart", "Stream", "HexView", "Matrix", "Sequence", "Graph"];
 /// A place in each view where there is something, and one beside it.
-const ON: [Pos2; 7] =
-    [pos2(450.0, 20.0), pos2(500.0, 15.0), pos2(500.0, 60.0), pos2(300.0, 10.0), pos2(200.0, 10.0), pos2(100.0, 10.0), pos2(500.0, 160.0)];
+const ON: [Pos2; 8] = [
+    pos2(450.0, 20.0),
+    pos2(500.0, 15.0),
+    pos2(500.0, 60.0),
+    pos2(300.0, 10.0),
+    pos2(200.0, 10.0),
+    pos2(100.0, 10.0),
+    pos2(300.0, 40.0),
+    pos2(500.0, 160.0),
+];
 
 impl<'a> App<'a> {
     fn new(view: usize, controls: &'a dyn Fn(&mut Controls)) -> Self {
@@ -250,6 +272,10 @@ impl<'a> App<'a> {
             3 => now.opened |= Stream::new(9, |i| i.to_string()).select(&mut now.item).controls(change).show(ui).opened.is_some(),
             4 => _ = HexView::new(999, |_| None).select(&mut now.bytes).controls(change).show(ui),
             5 => now.opened |= Matrix::new(3, 9, |_, _| 1.0).select(&mut now.cell).controls(change).show(ui).opened.is_some(),
+            6 => {
+                let sequence = Sequence::new(&["a"], 9, |_| (0, 0)).select(&mut now.item).controls(change);
+                now.opened |= sequence.show(ui).opened.is_some();
+            }
             _ => now.opened |= Graph::new(1, |_| "").select(&mut now.item).controls(change).show(ui).opened.is_some(),
         });
         assert!(!shapes.is_empty());
@@ -354,7 +380,7 @@ fn other_keys_can_be_chosen_also_digits_that_need_shift() {
         (c.up, c.down) = (vec![], vec![Key::Num1, Key::L]);
         c.everything = vec![Key::Num0];
     };
-    for (view, name) in VIEWS.iter().enumerate().take(6) {
+    for (view, name) in VIEWS.iter().enumerate().take(7) {
         let mut app = App::new(view, &change);
         app.click(1);
         for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {

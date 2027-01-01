@@ -1,6 +1,6 @@
 use super::{
     Demo, activity_bar::ActivityBarDemo, graph::GraphDemo, hex_view::HexViewDemo, line_chart::LineChartDemo, matrix::MatrixDemo,
-    stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
+    sequence::SequenceDemo, stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
 };
 
 /// A view with its page.
@@ -32,7 +32,7 @@ macro_rules! part {
     };
 }
 
-pub const PARTS: [Part; 9] = [
+pub const PARTS: [Part; 10] = [
     part!(
         "Together",
         "Combined",
@@ -67,6 +67,13 @@ pub const PARTS: [Part; 9] = [
         StreamDemo,
         ["struct.Stream"],
         "A live log. It follows the newest line until you scroll away or choose a line. Right-click a line for its menu, and search in the options."
+    ),
+    part!(
+        "Sequence",
+        "Details",
+        SequenceDemo,
+        ["struct.Sequence"],
+        "Who said what to whom, in order, such as the calls between services. Click a message to choose it, and right-click it for its menu."
     ),
     part!(
         "Tree table",

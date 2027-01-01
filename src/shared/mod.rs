@@ -7,6 +7,7 @@ pub(crate) mod draw;
 mod find;
 mod levels;
 pub(crate) mod menu;
+pub(crate) mod rows;
 mod ruler;
 mod scale;
 pub(crate) mod scroll;

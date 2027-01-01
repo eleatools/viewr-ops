@@ -22,6 +22,7 @@ mod line_chart;
 mod look;
 mod matrix;
 mod parts;
+mod sequence;
 mod stream;
 mod timeline;
 mod together;

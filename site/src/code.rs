@@ -62,7 +62,7 @@ impl Chain {
 
 /// What the code takes from viewr and from viewr-ops by its name.
 const VIEWR: [&str; 9] = ["Column", "Density", "Fonts", "MenuItem", "Palette", "Sort", "Status", "Style", "Theme"];
-const OPS: [&str; 18] = [
+const OPS: [&str; 19] = [
     "ActivityBar",
     "Axis",
     "AxisPart",
@@ -76,6 +76,7 @@ const OPS: [&str; 18] = [
     "Link",
     "Matrix",
     "Region",
+    "Sequence",
     "Span",
     "Stream",
     "Threshold",

@@ -1,5 +1,6 @@
 //! The made-up data of the views. The pages draw it, and show the same files as code.
 
+pub mod calls;
 pub mod counts;
 pub mod dates;
 pub mod events;

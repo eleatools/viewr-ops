@@ -9,8 +9,8 @@ use crate::shared::{
     Axis, Controls, Ruler, Scale, Span, choose,
     controls::{pressed, steps},
     draw::{
-        self, HAIRLINE, ROUNDEST, STATUSES, free_height, free_width, hatch, inside, one_line, row_height, small_font, status_mark, tell,
-        text_at, usable,
+        self, HAIRLINE, ROUNDEST, SERIOUS, STATUSES, free_height, free_width, hatch, inside, one_line, row_height, small_font, status_mark,
+        tell, text_at, usable,
     },
     find,
     menu::{Items, asked, menu},
@@ -638,9 +638,6 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         }
     }
 }
-
-/// From this severity on, an event has a shape of its own.
-const SERIOUS: usize = 3;
 
 /// How many events a mark stands for, written so that it needs no words.
 fn count(found: Found) -> String {

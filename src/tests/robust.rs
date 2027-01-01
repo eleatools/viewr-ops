@@ -64,7 +64,7 @@ struct Kept {
     own: Option<u64>,
 }
 
-const VIEWS: usize = 8;
+const VIEWS: usize = 9;
 
 /// Gives a view sizes that no one would choose, when the app has its own.
 macro_rules! odd {
@@ -167,6 +167,13 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
             let hex = odd!(sized!(hex), own, row_gap side between group_gap underline).byte_color(|i| color(i as usize)).controls(controls);
             let hex = if own.is_some() { hex.tooltip(|i| name(i as usize)).menu(span_items) } else { hex };
             _ = hex.regions(&regions).select(&mut kept.bytes).show(ui);
+        }
+        7 => {
+            let ends = |i: usize| [(0, 1), (3, 0), (2, 2), (7, 1), (usize::MAX, 0), (i % 9, i % 4)][i % 6];
+            let sequence = Sequence::new(&NAMES[..count % (NAMES.len() + 1)], count, ends).label(name).at(axis(), place).status(status);
+            let sequence = odd!(sized!(sequence), own, participant row_gap side between line arrow status).color(color).controls(controls);
+            let sequence = if own.is_some() { sequence.tooltip(name) } else { sequence };
+            _ = sequence.range(kept.range).select(&mut kept.line).menu(items).show(ui);
         }
         6 => {
             let side = count.min(300);

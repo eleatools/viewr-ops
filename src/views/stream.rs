@@ -2,18 +2,17 @@
 
 use super::{Overrides, ViewResponse};
 use crate::shared::{
-    Axis, Controls, MILLISECOND, Span, choose,
-    controls::pressed,
+    Axis, Controls, MILLISECOND, Span,
     draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, text_at, usable},
-    find, first, grouped,
-    menu::{Items, asked, menu},
-    scroll::{self, Extent},
+    grouped,
+    menu::{Items, menu},
+    rows::{Moved, Rows, widest, within},
     sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
     Button, Highlight, Status, Theme,
-    egui::{Align, Color32, Event, Galley, Id, Layout, Rect, RichText, Role, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2},
+    egui::{Align, Color32, Galley, Id, Layout, Rect, RichText, Role, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2},
 };
 
 /// The height without anything that says otherwise, in lines.
@@ -275,14 +274,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         std::mem::take(&mut self.over).section(ui, |ui, t, id| self.draw(ui, t, id))
     }
 
-    /// The first line that is not before this moment.
-    fn first(&self, before: impl Fn(i128) -> bool) -> usize {
-        let Some((_, at)) = &self.at else { return 0 };
-        first(0..self.count, |i| before(at(i)))
-    }
-
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
-        let mut out = ViewResponse { selected: false, opened: None };
         let (s, c) = (StreamSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
         let row = (row_height(ui, &t.text_font()).max(row_height(ui, &mono)) + t.scaled(s.line_gap)).ceil();
@@ -291,172 +283,76 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         let height = self.height.or_else(|| free_height(ui)).unwrap_or(LINES * row + head).max(head + row);
         let (_, outer) = ui.allocate_space(vec2(width, height));
 
-        let (from, to) = match self.range.filter(|_| self.at.is_some()) {
-            Some(range) => (self.first(|at| at < range.start()), self.first(|at| at < range.end().max(range.start().saturating_add(1)))),
-            None => (0, self.count),
-        };
-        let count = to.saturating_sub(from);
+        let moment: Option<&dyn Fn(usize) -> i128> = self.at.as_ref().map(|(_, at)| &**at);
+        let shown = within(self.count, moment, self.range);
         let view = Rect::from_min_max(pos2(outer.left(), outer.top() + head), outer.max);
-        let seen = f64::from(view.height() / row);
-        let extent = Extent { all: count as f64, seen, unit: row };
-        let bar = if extent.furthest() > 0.0 { scroll::room(ui) } else { 0.0 };
-        let body = view.with_max_x(view.right() - bar);
-        let r = ui.interact(body, id, c.sense(false));
-
-        // The scroll position is counted from the first line ever, so that dropping or filtering lines does not move it.
-        let base = (self.dropped + from) as f64;
-        let (top_id, follow_id, end_id, known_id) = (id.with("top"), id.with("follow"), id.with("end"), id.with("known"));
+        let (mut selected, mut items) = (self.selected.take(), self.menu.take());
+        let rows = Rows {
+            id,
+            view,
+            height: row,
+            count: self.count,
+            shown,
+            dropped: self.dropped,
+            key: &|i| (self.key)(i, self.dropped),
+            text: &|i| self.line(i),
+            sideways: false,
+        };
+        let (follow_id, end_id) = (id.with("follow"), id.with("end"));
         let mut follow = match &self.follow {
             Some(follow) => **follow,
             None => ui.data(|d| d.get_temp(follow_id)).unwrap_or(true),
         };
-        let mut top = ui.data(|d| d.get_temp::<f64>(top_id)).unwrap_or(base) - base;
-        if follow {
-            top = extent.furthest();
-        }
-        if scroll::scroll(ui, id, scroll::DOWN, (body, view.with_min_x(body.right())), extent, &mut top) {
-            follow = top >= extent.furthest();
-        }
-
-        let chosen_key = self.selected.as_ref().and_then(|s| (**s).clone());
-        let mut chosen = chosen_key.as_ref().and_then(|key| self.place(ui, id, key));
-        // A choice of the app is brought into view. It is compared by key, as places change when others come and go.
-        if chosen.is_some()
-            && ui.data(|d| d.get_temp::<Option<K>>(known_id)).unwrap_or_default() != chosen_key
-            && let Some(at) = chosen.and_then(|at| at.checked_sub(self.dropped + from)).filter(|at| *at < count)
-        {
-            scroll::reveal(&mut top, extent, at as f64, at as f64 + 1.0);
-            follow = false;
-        }
-        if c.focused(ui, &r, false, true) {
-            let now = chosen.and_then(|at| at.checked_sub(self.dropped + from)).filter(|at| *at < count);
-            // Without a chosen line, the keys start from what is in view.
-            let selects = self.selected.is_some();
-            let start = now.or_else(|| (count > 0).then_some(if selects && follow { count } else { top as usize }));
-            if let Some(to) = scroll::walk(ui, &c, start, count, (seen as usize).saturating_sub(1)) {
-                if selects {
-                    chosen = Some(to + from + self.dropped);
-                    out.selected |= choose(chosen.map(|at| self.number(at)), &mut self.selected);
-                    scroll::reveal(&mut top, extent, to as f64, to as f64 + 1.0);
-                } else {
-                    top = (to as f64).min(extent.furthest());
-                }
-                follow = !selects && top >= extent.furthest();
-            }
-            if let Some(at) = chosen.map(|at| at - self.dropped) {
-                let (enter, copy) = ui.input_mut(|i| {
-                    let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
-                    (pressed(i, &c.open) > 0, copy)
-                });
-                if enter {
-                    out.opened = Some((self.key)(at, self.dropped));
-                }
-                if copy {
-                    ui.ctx().copy_text(self.line(at));
-                }
-            }
-        }
-
-        // Which line the pointer is on.
-        let line_at = |y: f32| {
-            let at = (top + f64::from((y - view.top()) / row)).floor();
-            (at >= 0.0 && at < count as f64).then_some(at as usize)
-        };
-        // egui also takes Enter for a click, but that has no place.
-        if let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) {
-            c.focus(&r);
-            let at = line_at(at.y);
-            if self.selected.is_some() {
-                chosen = at.map(|at| at + from + self.dropped);
-                out.selected |= choose(chosen.map(|at| self.number(at)), &mut self.selected);
-                follow &= at.is_none();
-            }
-            if c.double_clicked(&r) {
-                out.opened = at.map(|at| (self.key)(at + from, self.dropped));
-            }
-        }
-        let under = asked(&r, &self.menu).and_then(|at| line_at(at.y)).map(|at| at + from + self.dropped);
-        if under.is_some() {
-            c.focus(&r);
-            if self.selected.is_some() {
-                (chosen, follow) = (under, false);
-                out.selected |= choose(under.map(|at| self.number(at)), &mut self.selected);
-            }
-        }
-        let known = chosen.map(|at| self.number(at));
+        let moved = rows.go(ui, &c, &mut selected, &items, &mut follow);
+        let (r, body, top) = (&moved.r, moved.body, moved.top);
         // How many there were when it stopped following.
-        let end = self.dropped + to;
+        let end = self.dropped + rows.shown.end;
         let before = ui.data(|d| d.get_temp::<usize>(end_id)).filter(|_| !follow).unwrap_or(end);
         ui.data_mut(|d| {
             d.insert_temp(end_id, before);
-            d.insert_temp(known_id, known);
-            d.insert_temp(top_id, top + base);
             d.insert_temp(follow_id, follow);
         });
 
         r.widget_info(|| {
-            let line = chosen.and_then(|at| at.checked_sub(self.dropped)).filter(|at| *at < self.count);
-            let line = line.map(|at| self.line(at)).unwrap_or_default();
+            let line = moved.chosen.map(|at| self.line(at)).unwrap_or_default();
             WidgetInfo::labeled(Role::ListBox, ui.is_enabled(), format!("{} {line}", self.name))
         });
         if ui.is_rect_visible(outer) {
-            let first = top.floor();
-            let hovered = r.hover_pos().and_then(|at| line_at(at.y));
-            self.lines(
-                ui,
-                t,
-                &s,
-                (body, row),
-                (from + first as usize, to),
-                (first - top) as f32 * row,
-                chosen,
-                hovered.map(|h| h + from),
-                &r,
-            );
-            if head > 0.0 && count > 0 {
+            self.lines(ui, t, &s, &rows, &moved, selected.is_some());
+            if head > 0.0 && !rows.shown.is_empty() {
                 // The day of the first line in view, as each line has only its time.
-                let day = self.at.as_ref().and_then(|(axis, at)| axis.day(at(from + (top.ceil() as usize).min(count - 1))));
+                let day =
+                    self.at.as_ref().and_then(|(axis, at)| axis.day(at((rows.shown.start + top.ceil() as usize).min(rows.shown.end - 1))));
                 let middle = pos2(outer.left() + t.scaled(s.side), outer.top() + head / 2.0);
                 text_at(ui, middle, &day.unwrap_or_default(), small.clone(), p.muted, width);
                 ui.painter().hline(outer.x_range(), view.top() - HAIRLINE / 2.0, Stroke::new(HAIRLINE, p.line));
             }
-            if count == 0 {
+            if rows.shown.is_empty() {
                 draw::nothing(ui, t, view, &self.empty);
             }
-            draw::focus(ui, t, &r, body);
+            draw::focus(ui, t, r, body);
         }
-        if !follow && extent.furthest() - top > 0.0 && self.resume(ui, t, id, body, end - before.min(end)) {
+        if !follow && moved.extent.furthest() - top > 0.0 && self.resume(ui, t, id, body, end - before.min(end)) {
             follow = true;
             ui.data_mut(|d| d.insert_temp(follow_id, true));
             ui.ctx().request_repaint();
         }
+        let there = |key: &K| rows.place(ui, id.with("menu"), key).is_some();
+        menu(ui, r, moved.asked.map(rows.key), there, &mut items);
+        let out = ViewResponse { selected: moved.selected, opened: moved.opened };
         if let Some(own) = &mut self.follow {
             **own = follow;
         }
-        let mut items = self.menu.take();
-        let there = |key: &K| self.place(ui, id.with("menu"), key).is_some();
-        menu(ui, &r, under.map(|at| self.number(at)), there, &mut items);
         out
     }
 
-    /// Draws the lines from the first one in view, whose top is this far from that of the view.
-    #[expect(clippy::too_many_arguments)]
-    fn lines(
-        &self,
-        ui: &mut Ui,
-        t: &Theme,
-        s: &StreamSizes,
-        (view, row): (Rect, f32),
-        (first, end): (usize, usize),
-        above: f32,
-        chosen: Option<usize>,
-        hovered: Option<usize>,
-        r: &viewr::egui::Response,
-    ) {
+    /// Draws the lines in view.
+    fn lines(&self, ui: &mut Ui, t: &Theme, s: &StreamSizes, rows: &Rows<'_, K>, moved: &Moved<K>, selects: bool) {
         let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
+        let (view, row, r) = (moved.body, rows.height, &moved.r);
         let inside = inside(ui, view);
         let (ui, side, between) = (&inside, t.scaled(s.side), t.scaled(s.between));
-        let last = end.min(first + (view.height() / row).ceil() as usize + 1);
+        let (Range { start: first, end: last }, above) = moved.seen(rows);
         let times = self.at.as_ref().map(|(axis, at)| {
             let time = |i| one_line(ui, &axis.time(at(i), MILLISECOND), mono.clone(), p.muted, view.width() / 2.0);
             (first..last).map(time).collect::<Vec<_>>()
@@ -465,14 +361,9 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             let source = |i| one_line(ui, &source(i), small.clone(), p.muted, view.width() * s.sources.min(1.0));
             (first..last).map(source).collect::<Vec<_>>()
         });
-        // Columns only grow, so that the text does not jump while lines go by.
         let widest = |name: &str, texts: &Option<Vec<Arc<Galley>>>| {
             let now = texts.iter().flatten().map(|g| g.size().x).fold(0.0, f32::max);
-            // Measured anew when the width or the size of text changes.
-            let (id, within) = (r.id.with(name), (view.width(), t.text_size));
-            let before = ui.data(|d| d.get_temp::<((f32, f32), f32)>(id)).filter(|(then, _)| *then == within);
-            let widest = before.map_or(now, |(_, widest)| widest.max(now));
-            ui.data_mut(|d| d.insert_temp(id, (within, widest)));
+            let widest = widest(ui, r.id.with(name), (view.width(), t.text_size), now);
             if widest > 0.0 { widest + between } else { 0.0 }
         };
         let (time, source) = (widest("time", &times), widest("source", &sources));
@@ -481,9 +372,9 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         for i in first..last {
             let rect = Rect::from_min_size(pos2(view.left(), view.top() + above + (i - first) as f32 * row), vec2(view.width(), row));
             let middle = rect.center().y;
-            let is_chosen = chosen == Some(i + self.dropped);
+            let hovered = moved.hovered == Some(i);
             // By its number, so that stripes stay with their lines when older ones are dropped.
-            ui.painter().add(t.row(rect, i + self.dropped, is_chosen, hovered == Some(i) && self.selected.is_some()));
+            ui.painter().add(t.row(rect, i + self.dropped, moved.chosen == Some(i), hovered && selects));
             let place = |x: f32, text: &Galley| pos2(x, middle - text.size().y / 2.0);
             if let Some(time) = times.as_ref().map(|times| &times[i - first]) {
                 ui.painter().galley(place(left, time), time.clone(), p.muted);
@@ -500,7 +391,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
             let color = self.color.as_ref().and_then(|color| color(i)).unwrap_or(p.text);
             let shown = RichText::new(&text).font(t.text_font()).color(color);
             let shown = Highlight::new(shown, parts).layout(ui, view.right() - side - from);
-            if hovered == Some(i) {
+            if hovered {
                 let mut here = r.clone();
                 here.interact_rect = rect.with_min_x(from).intersect(view);
                 match &self.tooltip {
@@ -530,16 +421,5 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
         let at = self.at.as_ref().map(|(axis, at)| axis.moment(at(i), MILLISECOND));
         let source = self.source.as_ref().map(|source| source(i));
         [at, source, Some((self.text)(i))].into_iter().flatten().collect::<Vec<_>>().join("  ")
-    }
-
-    /// The key of a line, by its number.
-    fn number(&self, at: usize) -> K {
-        (self.key)(at - self.dropped, self.dropped)
-    }
-    /// The number of the line with this key.
-    fn place(&self, ui: &Ui, id: Id, key: &K) -> Option<usize> {
-        let numbers = self.dropped..self.dropped + self.count;
-        let is_it = |at: &usize| numbers.contains(at) && self.number(*at) == *key;
-        find(ui, id, is_it, || numbers.clone().find(is_it))
     }
 }

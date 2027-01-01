@@ -16,6 +16,7 @@
 //! - [`ActivityBar`]: an overview of activity, to choose a range on.
 //! - [`Timeline`]: events in lanes, and what led to what.
 //! - [`LineChart`]: metrics over time, with thresholds.
+//! - [`Sequence`]: messages between participants, in order.
 //! - [`Stream`]: a live log.
 //! - [`TreeTable`]: a table of nested rows, such as a process tree.
 //! - [`HexView`]: the bytes of a file, memory or a packet.
@@ -64,8 +65,8 @@ pub use shared::{Axis, AxisPart, Controls, DataColors, Span};
 pub use viewr;
 pub use views::{
     ActivityBar, ActivityBarSizes, Events, Extremes, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart, LineChartResponse,
-    LineChartSizes, Link, Matrix, MatrixSizes, Region, Stream, StreamSizes, Threshold, Timeline, TimelineResponse, TimelineSizes, TreeRow,
-    TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
+    LineChartSizes, Link, Matrix, MatrixSizes, Region, Sequence, SequenceSizes, Stream, StreamSizes, Threshold, Timeline, TimelineResponse,
+    TimelineSizes, TreeRow, TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
 };
 
 #[cfg(test)]

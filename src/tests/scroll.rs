@@ -15,6 +15,7 @@ fn draw(ctx: &Context, time: f64, view: usize, style: ScrollStyle, events: Vec<E
         match view {
             0 => _ = Stream::new(1000, |i| format!("item {i}")).follow(&mut follow).height(HIGH).show(ui),
             1 => _ = HexView::new(16_000, |_| 0).per_row(16).height(HIGH).show(ui),
+            3 => _ = Sequence::new(&["a", "b"], 1000, |_| (0, 1)).label(|i| format!("item {i}")).height(HIGH).show(ui),
             2 => _ = Timeline::new(&lanes).whole(0..100).height(HIGH).show(ui),
             _ => _ = Matrix::new(1000, 40, |_, _| 1).between(0.0, 1.0).rows(|i| format!("item {i}")).height(HIGH).show(ui),
         }
@@ -22,7 +23,7 @@ fn draw(ctx: &Context, time: f64, view: usize, style: ScrollStyle, events: Vec<E
     texts(&shapes)
 }
 
-const VIEWS: usize = 4;
+const VIEWS: usize = 5;
 
 /// Every way in which egui can have its bars.
 fn looks() -> [ScrollStyle; 4] {
@@ -46,8 +47,8 @@ fn a_bar_can_be_dragged_in_every_style_of_egui() {
             };
             step(vec![]);
             let first = step(vec![]);
-            // In the middle of the bar, near the top, where its handle is.
-            let (x, top) = (WIDTH - style.bar_outer_margin - style.bar_width / 2.0, 6.0);
+            // In the middle of the bar, near the top, where its handle is. In a `Sequence`, the names are above it.
+            let (x, top) = (WIDTH - style.bar_outer_margin - style.bar_width / 2.0, if view == 3 { 36.0 } else { 6.0 });
             step(vec![Event::PointerMoved(pos2(x, top))]);
             step(button(pos2(x, top), true));
             step(vec![Event::PointerMoved(pos2(x, 90.0))]);

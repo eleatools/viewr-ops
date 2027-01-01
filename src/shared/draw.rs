@@ -118,6 +118,8 @@ pub(crate) fn severity(status: Option<Status>) -> usize {
         Some(_) => 2,
     }
 }
+/// From this severity on, a status has a shape of its own.
+pub(crate) const SERIOUS: usize = 3;
 /// The status of each severity.
 pub(crate) const STATUSES: [Option<Status>; 5] = [None, Some(Status::Ok), Some(Status::Info), Some(Status::Warn), Some(Status::Error)];
 

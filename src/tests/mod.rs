@@ -11,6 +11,7 @@ mod menu;
 mod own;
 mod robust;
 mod scroll;
+mod sequence;
 mod span;
 mod stream;
 mod timeline;
