@@ -353,6 +353,110 @@ fn events_that_come_late_end_up_where_they_would_have_been() {
     }
 }
 
+#[test]
+fn nested_events_are_on_the_row_of_their_depth_however_they_come() {
+    let mut dice = Dice(5);
+    for round in 0..200 {
+        let count = dice.below(500) as usize;
+        let list: Vec<_> = (0..count)
+            .map(|_| {
+                let from = i128::from(dice.below(1000));
+                (Span::new(from, from + i128::from(dice.below(60))), dice.status(), dice.below(80) as usize)
+            })
+            .collect();
+        let whole = Events::nested(count, |i| list[i]);
+        assert!((0..count).all(|i| whole.row_of(i) == list[i].2.min(63)));
+        assert_eq!(whole.rows(), list.iter().map(|e| e.2.min(63) + 1).max().unwrap_or(1), "empty rows between them count");
+        let mut pushed = Events::default();
+        list.iter().for_each(|(span, status, depth)| pushed.push_nested(*span, *status, *depth));
+        assert_eq!((pushed.rows(), pushed.whole()), (whole.rows(), whole.whole()));
+        for row in 0..whole.rows() {
+            let found = whole.found(row, scale(200, 500), 4.0);
+            assert_eq!(pushed.found(row, scale(200, 500), 4.0), found, "round {round}");
+            let all = whole.found(row, scale(0, 1100), 4.0);
+            let own = || list.iter().filter(|e| e.2.min(63) == row);
+            assert_eq!(all.iter().map(|f| f.count).sum::<usize>(), own().count(), "round {round}");
+            assert_eq!(all.iter().map(|f| f.severity).max(), own().map(|e| severity(e.1)).max(), "an error is seen, however deep");
+        }
+        // The keys go through all of them, each once.
+        let mut at = whole.from(i128::MIN);
+        let mut gone = 0;
+        while let Some(event) = at {
+            (at, gone) = (whole.beside(event, true), gone + 1);
+            assert!(at.is_none_or(|next| whole.beside(next, false) == Some(event)));
+        }
+        assert_eq!(gone, count);
+    }
+}
+
+#[test]
+fn what_is_inside_comes_after_what_it_is_in_also_when_it_is_added_first() {
+    let mut events = Events::nested(0, |_| unreachable!());
+    events.push_nested(Span::new(0, 10), None, 1);
+    events.push_nested(Span::new(0, 100), None, 0);
+    assert_eq!((events.from(0), events.beside(1, true), events.beside(0, false)), (Some(1), Some(0), Some(1)));
+    // Without a depth it is beside the others, and what was not nested stays where it was.
+    events.push(Span::new(20, 30), None);
+    assert_eq!(events.row_of(2), 0);
+    let mut mixed = Events::new(2, |_| (Span::new(0, 10), None));
+    mixed.push_nested(Span::new(5, 6), None, 4);
+    assert_eq!([0, 1, 2].map(|i| mixed.row_of(i)), [0, 1, 4]);
+}
+
+#[test]
+fn a_chosen_event_deep_in_a_tall_lane_is_brought_into_view() {
+    let ctx = with(Theme::default());
+    let events = Events::nested(40, |i| (Span::new(i as i128, 100), None, i));
+    let (mut chosen, mut time) = (Some(0), 0.0);
+    let mut shown = |choose: Option<usize>, input: Vec<Event>| {
+        time += 1.0;
+        chosen = choose.or(chosen);
+        let shapes = frame(&ctx, time, input, |ui| {
+            let lanes = [Lane::new("lane", &events).label(|i| format!("event {i}"))];
+            _ = Timeline::new(&lanes).select(&mut chosen).height(150.0).show(ui);
+        });
+        (texts(&shapes).into_iter().filter(|t| t.starts_with("event")).collect::<Vec<_>>(), chosen)
+    };
+    let has = |texts: &[String], i: usize| texts.contains(&format!("event {i}"));
+    assert!(has(&shown(None, vec![]).0, 0));
+    for i in [30, 39, 2] {
+        shown(Some(i), vec![]);
+        assert!(has(&shown(None, vec![]).0, i), "event {i}");
+    }
+    // The keys go into what is inside.
+    shown(None, key(Key::Tab, Modifiers::NONE));
+    shown(None, vec![]);
+    for _ in 0..10 {
+        shown(None, key(Key::ArrowDown, Modifiers::NONE));
+    }
+    let (texts, chosen) = shown(None, vec![]);
+    assert!(chosen == Some(12) && has(&texts, 12), "{chosen:?} {texts:?}");
+}
+
+/// How long a frame takes with a million nested events, 64 deep.
+#[test]
+#[ignore = "it measures rather than checks"]
+fn a_million_nested_events() {
+    let ctx = with(Theme::default());
+    let start = std::time::Instant::now();
+    let events = Events::nested(1_000_000, |i| {
+        let (at, depth) = ((i / 64) as i128 * 1000, i % 64);
+        (Span::new(at + depth as i128, at + 900 - depth as i128), (i % 999 == 0).then_some(Status::Error), depth)
+    });
+    println!("a million nested events: {:?} to prepare once", start.elapsed());
+    for shown in [None, Some(Span::new(5_000_000, 5_003_000))] {
+        let mut range = shown;
+        let start = std::time::Instant::now();
+        for i in 0..50 {
+            frame(&ctx, f64::from(i), vec![], |ui| {
+                let lanes = [Lane::new("Everything", &events).label(|i| i.to_string())];
+                _ = Timeline::new(&lanes).range(&mut range).height(1500.0).show(ui);
+            });
+        }
+        println!("{shown:?}: {:?} a frame", start.elapsed() / 50);
+    }
+}
+
 /// How long a frame takes with a million events in one lane, of which one lasts all along.
 #[test]
 #[ignore = "it measures rather than checks"]

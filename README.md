@@ -19,7 +19,7 @@ Timeline::new(&lanes).axis(Axis::clock()).range(&mut shown).select(&mut chosen).
 | View | Shows | For example |
 |---|---|---|
 | `ActivityBar` | An overview to choose a range on | Events per minute over a day |
-| `Timeline` | Events in lanes, with arrows for what led to what | Logins, sessions and processes |
+| `Timeline` | Events in lanes, also inside each other, with arrows for what led to what | Logins, sessions, processes, the calls of a request |
 | `LineChart` | Metrics with thresholds and gaps | CPU load, traffic |
 | `Stream` | A live log that follows the newest line and marks what a search found | Messages of services |
 | `Sequence` | Messages between participants, in order | The packets of a connection, calls between services |

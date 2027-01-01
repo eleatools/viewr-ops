@@ -11,5 +11,6 @@ pub mod metrics;
 pub mod network;
 pub mod packet;
 pub mod processes;
+pub mod requests;
 pub mod sort;
 pub mod traffic;

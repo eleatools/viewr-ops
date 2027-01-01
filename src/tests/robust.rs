@@ -115,10 +115,14 @@ fn draw(ui: &mut Ui, view: usize, count: usize, height: Option<f32>, axis: &dyn 
         }
         1 => {
             let events = Events::new(count, |i| (Span::new(place(i), PLACES[i * 5 % n]), status(i)));
+            // As deep as it goes, and deeper.
+            let depth = |i: usize| [0, 1, 2, 3, 70, usize::MAX][i % 6];
+            let inside = Events::nested(count, |i| (Span::new(place(i), PLACES[i * 5 % n]), status(i), depth(i)));
+            let second = if own.is_some() { &inside } else { &events };
             let gaps = [Span::new(i128::MIN, 0)];
             let lanes = [
                 Lane::new(name(1), &events).label(name).text(name).gaps(&gaps),
-                Lane::new(name(4), &events).key(|i| i + count).label(name).tooltip(name),
+                Lane::new(name(4), second).key(|i| i + count).label(name).tooltip(name),
             ];
             let links: Vec<_> = (0..20).map(|i| Link::new((i % 3, i * 3), (i % 2, i * 7))).collect();
             _ = odd!(sized!(Timeline::new(&lanes)), own, row bar lane apart moment beside names chosen arrow)

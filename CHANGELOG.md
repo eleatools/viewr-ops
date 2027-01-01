@@ -7,6 +7,7 @@ What changes for apps that use viewr-ops, the newest version first. Versions fol
 The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.
 
 - **`Sequence`:** a new view, for messages between participants in order, such as the packets of a connection or the calls between services. It can follow new messages, as `Stream` does.
+- **Nested events:** a `Timeline` shows events inside others, such as the calls that a request makes, each depth on a row of its own. Make them with `Events::nested`, and add to them with `push_nested`.
 - **Names for screen readers:** each row of a `TreeTable` is named by the text of its first cell, or by `row.name` when that is filled with components.
 - **Menus:** every view has `menu`, which opens when an item is clicked with the secondary button. Your app fills it, and is told which item it is for. In a `TreeTable`, each row has its own, with `row.menu`.
 - **Sizes:** every view has `sizes`, which changes the size of what it draws, such as `Graph::new(…).sizes(|s| s.node = 12.0)`.

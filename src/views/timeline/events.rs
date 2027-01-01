@@ -5,6 +5,8 @@ use viewr::Status;
 
 /// The most rows that events of a lane are spread over. What overlaps even then shares the last one.
 const ROWS: usize = 6;
+/// The same for events that are nested, which have a row for each depth.
+const DEPTHS: usize = 64;
 /// How many events that began before what is shown are counted. Beyond that, there are many.
 const MANY: usize = 100;
 
@@ -28,12 +30,31 @@ const MANY: usize = 100;
 /// and goes on, or an error among a thousand others on the same pixel.
 ///
 /// Events can come in any order. Those that overlap go on rows below each other, six at most.
+///
+/// # Nested events
+///
+/// [`nested`](Self::nested) is for events inside others, such as the calls that a request makes, or the children of a process. Your app says
+/// how deep each is, and each depth has a row of its own:
+///
+/// ```
+/// # struct Call { from: i128, to: i128, depth: usize }
+/// # fn index(calls: &[Call]) {
+/// use viewr_ops::{Events, Span};
+///
+/// let events = Events::nested(calls.len(), |i| (Span::new(calls[i].from, calls[i].to), None, calls[i].depth));
+/// # }
+/// ```
+///
+/// Events of the same depth that overlap cover each other, so give each thread or task a lane of its own. There are 64 rows at most, and what
+/// is deeper shares the last one.
 #[derive(Debug, Clone, Default)]
 pub struct Events {
     spans: Vec<Span>,
     severities: Vec<u8>,
     /// The row each is on.
     rows_of: Vec<u8>,
+    /// Whether that is how deep it is, rather than where it has room.
+    nested: bool,
     rows: Vec<Row>,
     whole: Option<Span>,
 }
@@ -85,23 +106,53 @@ impl Events {
     /// This many events. `event` gives the span of one, and its status if it has one, by its index. An empty span, such as a
     /// [`Span::moment`], is an event without a duration.
     pub fn new(count: usize, event: impl Fn(usize) -> (Span, Option<Status>)) -> Self {
-        let (spans, severities): (Vec<_>, Vec<_>) = (0..count).map(event).map(|(span, status)| (span, severity(status) as u8)).unzip();
-        let mut out = Self { rows_of: vec![0; count], spans, severities, rows: Vec::new(), whole: None };
-        let mut order: Vec<usize> = (0..count).collect();
+        let (spans, severities) = (0..count).map(event).map(|(span, status)| (span, severity(status) as u8)).unzip();
+        Self { rows_of: vec![0; count], spans, severities, ..Self::default() }.placed()
+    }
+
+    /// This many events inside each other. `event` gives the span of one, its status if it has one, and how deep it is, from 0, by its index.
+    pub fn nested(count: usize, event: impl Fn(usize) -> (Span, Option<Status>, usize)) -> Self {
+        let mut out = Self { nested: true, ..Self::default() };
+        for (span, status, depth) in (0..count).map(event) {
+            out.add(span, status, depth);
+        }
+        out.placed()
+    }
+
+    fn add(&mut self, span: Span, status: Option<Status>, row: usize) {
+        self.spans.push(span);
+        self.severities.push(severity(status) as u8);
+        self.rows_of.push(row.min(DEPTHS - 1) as u8);
+    }
+
+    /// Puts all events on their rows.
+    fn placed(mut self) -> Self {
+        let out = &mut self;
+        let mut order: Vec<usize> = (0..out.len()).collect();
         // Quick when they are in order already, as they mostly are.
         order.sort_by_key(|e| out.spans[*e].start());
         order.into_iter().for_each(|event| out.place(event));
-        out
+        self
     }
 
-    /// Adds an event at the end. This is quick unless many of the others start after it.
+    /// Adds an event at the end, at depth 0 if they are nested. This is quick unless many of the others start after it.
     pub fn push(&mut self, span: Span, status: Option<Status>) {
+        self.insert(span, status, 0);
+    }
+
+    /// Adds an event at this depth, when it is known: one that others are inside of can come after them. It is quick unless many others of
+    /// that depth start after it. Events that were not nested keep their rows.
+    pub fn push_nested(&mut self, span: Span, status: Option<Status>, depth: usize) {
+        self.nested = true;
+        self.insert(span, status, depth);
+    }
+
+    fn insert(&mut self, span: Span, status: Option<Status>, depth: usize) {
         let event = self.spans.len();
-        self.spans.push(span);
-        self.severities.push(severity(status) as u8);
-        self.rows_of.push(0);
-        let mut later = Vec::new();
-        for row in &mut self.rows {
+        self.add(span, status, depth);
+        let (mut later, own) = (Vec::new(), self.row_of(event));
+        // Only what has no row of its own may have to go elsewhere.
+        for (_, row) in self.rows.iter_mut().enumerate().filter(|(i, _)| !self.nested || *i == own) {
             let stays = row.events.partition_point(|e| self.spans[*e].start() <= span.start());
             if stays < row.events.len() {
                 later.extend(row.events.drain(stays..));
@@ -109,7 +160,9 @@ impl Events {
             }
         }
         // Rows are filled from the first one on, so those that are empty now are the last.
-        self.rows.retain(|row| !row.events.is_empty());
+        if !self.nested {
+            self.rows.retain(|row| !row.events.is_empty());
+        }
         later.sort_by_key(|e| (self.spans[*e].start(), *e));
         self.place(event);
         later.into_iter().for_each(|event| self.place(event));
@@ -128,16 +181,13 @@ impl Events {
         self.whole
     }
 
-    /// Puts an event that starts after the others on the first row where nothing is in its way.
+    /// Puts an event that starts after the others on the row of its depth, or on the first one where nothing is in its way.
     fn place(&mut self, event: usize) {
         let span = self.spans[event];
-        let free = self.rows.iter().position(|row| row.events.last().is_none_or(|last| self.spans[*last].end() <= span.start()));
-        let row = free.unwrap_or_else(|| {
-            if self.rows.len() < ROWS {
-                self.rows.push(Row::default());
-            }
-            self.rows.len() - 1
-        });
+        let row = if self.nested { self.row_of(event) } else { self.free(span) };
+        if self.rows.len() <= row {
+            self.rows.resize_with(row + 1, Row::default);
+        }
         let ends = ends(&self.spans, &self.severities, event);
         self.rows[row].events.push(event);
         self.rows[row].ends.push(ends);
@@ -145,6 +195,16 @@ impl Events {
         self.whole = Some(self.whole.map_or(span, |w| Span::new(w.start().min(span.start()), w.end().max(span.end()))));
     }
 
+    /// The first row where nothing is in the way of one that starts after the others, or the last there can be.
+    fn free(&self, span: Span) -> usize {
+        let free = self.rows.iter().position(|row| row.events.last().is_none_or(|last| self.spans[*last].end() <= span.start()));
+        free.unwrap_or(self.rows.len().min(ROWS - 1))
+    }
+
+    /// The most rows there can be, of which the last takes the rest.
+    fn most(&self) -> usize {
+        if self.nested { DEPTHS } else { ROWS }
+    }
     pub(crate) fn rows(&self) -> usize {
         self.rows.len().max(1)
     }
@@ -188,7 +248,7 @@ impl Events {
             let next = next(start(at));
             let mut to = beyond(at + 1, events.len(), |i| start(i) < next);
             // One that goes on for longer is told from the short ones before it.
-            if to - at > 1 && row + 1 < ROWS && self.spans[events[to - 1]].len() > cell.unsigned_abs() {
+            if to - at > 1 && row + 1 < self.most() && self.spans[events[to - 1]].len() > cell.unsigned_abs() {
                 to -= 1;
             }
             let all = levels.fold(at, to, leaf);
@@ -201,9 +261,14 @@ impl Events {
         out
     }
 
+    /// Events by when they start. Of those that start together, one comes before what is inside it.
+    fn order(&self, event: usize) -> (i128, usize, usize) {
+        (self.spans[event].start(), if self.nested { self.row_of(event) } else { 0 }, event)
+    }
+
     /// The event that starts next after this one, or before it, on any row.
     pub(crate) fn beside(&self, event: usize, forward: bool) -> Option<usize> {
-        let order = |e: usize| (self.spans[e].start(), e);
+        let order = |e: usize| self.order(e);
         let here = order(event);
         let near = self.rows.iter().filter_map(|row| {
             if forward {
@@ -219,7 +284,7 @@ impl Events {
     /// The first event that starts at this moment or after it.
     pub(crate) fn from(&self, moment: i128) -> Option<usize> {
         let first = |row: &Row| row.events.get(row.events.partition_point(|e| self.spans[*e].start() < moment)).copied();
-        self.rows.iter().filter_map(first).min_by_key(|e| (self.spans[*e].start(), *e))
+        self.rows.iter().filter_map(first).min_by_key(|e| self.order(*e))
     }
 }
 

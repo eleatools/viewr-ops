@@ -160,6 +160,9 @@ pub struct TimelineResponse<K> {
 /// of their own. Events too close together to tell apart share a mark with a line above it, which has the most serious status among them
 /// and says how many there are, so an error is seen at any zoom.
 ///
+/// Events inside others, such as the calls that a request makes, each have a row below the one they are in, when their lane has
+/// [nested events](Events#nested-events).
+///
 /// # Moving around
 ///
 /// Drag to move, and click to choose an event. A double-click opens an event, zooms in on a shared mark, and shows everything when it is
@@ -353,7 +356,14 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             }
         }
         if let (Some(at), true) = (chosen, bring) {
-            scroll::reveal(&mut top, extent, tops[at.0].into(), tops[at.0 + 1].into());
+            let (from, to) = (tops[at.0], tops[at.0 + 1]);
+            if to - from <= height {
+                scroll::reveal(&mut top, extent, from.into(), to.into());
+            } else {
+                // Its own row, where the lane is taller than the view.
+                let from = from + self.lanes[at.0].events.row_of(at.1) as f32 * row;
+                scroll::reveal(&mut top, extent, from.into(), (from + row + 2.0 * pad).into());
+            }
             let (now, event) = (scale(shown.range).span, self.span(at));
             let seen = now.contains(event.start()) || (event.start() < now.end() && event.end() > now.start());
             if !seen {
