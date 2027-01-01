@@ -1,10 +1,10 @@
 [package]
 name = "viewr-ops"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
-description = "egui views for monitoring and investigation tools: timelines, metrics, live logs, process trees, hex, heat maps and graphs"
+description = "egui views for monitoring and investigation tools: timelines, metrics, live logs, sequence diagrams, process trees, diffs, hex, heat maps and graphs"
 homepage = "https://eleatools.github.io/viewr-ops/"
 repository = "https://github.com/eleatools/viewr-ops"
 readme = "README.md"
