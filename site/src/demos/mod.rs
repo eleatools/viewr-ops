@@ -20,13 +20,13 @@ mod diff;
 mod graph;
 mod hex_view;
 mod line_chart;
+mod linked;
 mod look;
 mod matrix;
 mod parts;
 mod sequence;
 mod stream;
 mod timeline;
-mod together;
 mod tree_table;
 
 pub use look::Look;

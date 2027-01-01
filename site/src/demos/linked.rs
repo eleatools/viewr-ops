@@ -10,7 +10,7 @@ use viewr::{Button, egui::Ui, theme};
 use viewr_ops::{ActivityBar, Lane, Span, Stream, Timeline};
 
 /// Views that share a range and a selection.
-pub struct Together {
+pub struct Linked {
     events: Vec<Event>,
     rows: Vec<Row>,
     counts: Vec<u32>,
@@ -19,7 +19,7 @@ pub struct Together {
     ahead: bool,
 }
 
-impl Default for Together {
+impl Default for Linked {
     fn default() -> Self {
         let events = events();
         let shown = Some(Span::new(START + 65 * MINUTE, START + 135 * MINUTE));
@@ -62,7 +62,7 @@ const BODY: &str = "    let whole = Span::new(START, START + 180 * MINUTE);
         .show(ui);
 ";
 
-impl Demo for Together {
+impl Demo for Linked {
     fn show(&mut self, ui: &mut Ui) -> String {
         let (events, counts, gap) = (&self.events, &self.counts, theme(ui).gap());
         let whole = Span::new(START, START + 180 * MINUTE);
@@ -109,7 +109,7 @@ impl Demo for Together {
 }
 
 #[cfg(test)]
-impl Together {
+impl Linked {
     pub fn all() -> Vec<Self> {
         super::each(1, |on| Self { ahead: on(0), ..Self::default() })
     }

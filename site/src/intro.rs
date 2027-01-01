@@ -71,7 +71,7 @@ fn hello() -> String {
     lines.map(|line| format!("{line}\n")).collect()
 }
 
-pub fn show(ui: &mut Ui, look: &mut Look, together: &mut dyn Demo) {
+pub fn show(ui: &mut Ui, look: &mut Look, linked: &mut dyn Demo) {
     let t = theme(ui);
     ui.horizontal_wrapped(|ui| {
         ui.label(name(t.text_size * TITLE));
@@ -85,7 +85,7 @@ pub fn show(ui: &mut Ui, look: &mut Look, together: &mut dyn Demo) {
     ui.weak("Each view has a page with its options and the code to copy. All data is made up.");
     ui.add_space(t.gap());
 
-    Card::new("Someone guessed a password").show(ui, |ui| together.show(ui));
+    Card::new("Someone guessed a password").show(ui, |ui| linked.show(ui));
     Card::new("Choose a look").show(ui, |ui| looks(ui, look));
     let [new, dependencies] = commands();
     Grid::new().min_width(CARD).show(ui, |grid| {

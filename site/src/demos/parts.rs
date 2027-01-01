@@ -1,6 +1,6 @@
 use super::{
     Demo, activity_bar::ActivityBarDemo, diff::DiffDemo, graph::GraphDemo, hex_view::HexViewDemo, line_chart::LineChartDemo,
-    matrix::MatrixDemo, sequence::SequenceDemo, stream::StreamDemo, timeline::TimelineDemo, together::Together, tree_table::TreeTableDemo,
+    linked::Linked, matrix::MatrixDemo, sequence::SequenceDemo, stream::StreamDemo, timeline::TimelineDemo, tree_table::TreeTableDemo,
 };
 
 /// A view with its page.
@@ -34,11 +34,11 @@ macro_rules! part {
 
 pub const PARTS: [Part; 11] = [
     part!(
-        "Together",
+        "Linked views",
         "Combined",
-        Together,
+        Linked,
         ["struct.ActivityBar", "struct.Timeline", "struct.Stream", "struct.Span"],
-        "Three views of the same events, which share a range and a selection. Drag over the bar at the top, and click an event."
+        "Your app keeps one range and one selection, and gives them to every view. Drag over the bar at the top, or click an event, and the others follow."
     ),
     part!(
         "Activity bar",

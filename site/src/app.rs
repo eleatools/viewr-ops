@@ -153,7 +153,7 @@ impl Site {
         let (about, reference, demo): (_, _, &mut dyn Demo) = match shown {
             Shown::Intro => return intro::show(ui, &mut self.look, self.demos[0].as_mut()),
             Shown::Theme => {
-                let about = "The views follow the theme of viewr: a style, a palette, a density and fonts. DataColors has colours for data that suit it.";
+                let about = "The views follow the theme of viewr: a style, a palette, a density and fonts. DataColors has colours for data that suit it, such as those of the lines, cells and nodes here.";
                 (about, &["struct.DataColors"][..], &mut self.look)
             }
             Shown::Part(i) => (PARTS[i].about, PARTS[i].reference, self.demos[i].as_mut()),

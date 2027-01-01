@@ -1,9 +1,9 @@
-use super::{Demo, constant, field, together::Together};
+use super::{Demo, constant, field, graph::GraphDemo, line_chart::LineChartDemo, matrix::MatrixDemo};
 use crate::code::{Chain, function, with};
 use viewr::{
     Density, Dropdown, Fonts, Palette, Slider, Style, Switch, Theme,
     egui::{Color32, Context, Ui},
-    follow_system, install,
+    follow_system, install, theme,
 };
 
 /// The theme of the whole page, which is a page of its own too.
@@ -17,14 +17,16 @@ pub struct Look {
     corner: Option<f32>,
     fonts: Fonts,
     text_size: f32,
-    /// What stands beside the options to show the theme.
-    sample: Together,
+    /// What stands beside the options to show the theme: views with many colours for data.
+    samples: [Box<dyn Demo>; 3],
 }
 
 impl Default for Look {
     fn default() -> Self {
         let Theme { style, palette, fonts, text_size, .. } = Theme::default();
-        Self { style, palette, compact: false, system: false, accent: None, corner: None, fonts, text_size, sample: Together::default() }
+        let samples: [Box<dyn Demo>; 3] =
+            [Box::new(LineChartDemo::default()), Box::new(MatrixDemo::default()), Box::new(GraphDemo::default())];
+        Self { style, palette, compact: false, system: false, accent: None, corner: None, fonts, text_size, samples }
     }
 }
 
@@ -76,7 +78,10 @@ impl Look {
 
 impl Demo for Look {
     fn show(&mut self, ui: &mut Ui) -> String {
-        self.sample.show(ui);
+        for sample in &mut self.samples {
+            sample.show(ui);
+            ui.add_space(theme(ui).gap());
+        }
         let [light, dark] = self.palettes().map(|palette| self.build(palette).1);
         let mut body = String::from("    // Once, at start, and again whenever it changes.\n");
         if self.system {
