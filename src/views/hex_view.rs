@@ -1,23 +1,22 @@
 //! Bytes, in hexadecimal and as text.
 
-use super::Overrides;
 use crate::shared::{
-    Controls, DataColors, Span,
-    controls::pressed,
-    draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, usable},
-    grouped,
-    menu::{Items, asked, menu},
+    draw::mono_font,
     scroll::{self, Extent},
-    sizes::{Change, sizes},
 };
 use std::{fmt::Write, sync::Arc};
 use viewr::{
-    Theme,
+    DataColors, Theme,
     egui::{
         Color32, CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Ui, WidgetInfo, pos2,
         text::{LayoutJob, TextFormat},
         vec2,
     },
+};
+use viewr_kit::{
+    Change, Controls, Items, Overrides, Span, asked, controls,
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, tell, usable},
+    grouped, menu, pressed, sizes, view,
 };
 
 /// How many bytes a row can have when that goes by the width, and the most it has at all.
@@ -578,7 +577,7 @@ impl<'a> HexView<'a> {
                     }
                     let swatch = Rect::from_center_size(pos2(x + l.one / 2.0, middle), vec2(l.one, l.one));
                     painter.rect_filled(swatch, 1.0, color(region));
-                    let name = one_line(&inside, &self.regions[region].name, small_font(t), p.text, room - 2.0 * l.one);
+                    let name = one_line(&inside, &self.regions[region].name, t.small_font(), p.text, room - 2.0 * l.one);
                     let width = name.size().x;
                     painter.galley(pos2(x + 1.5 * l.one, middle - name.size().y / 2.0), name, p.text);
                     x += width + 3.5 * l.one;

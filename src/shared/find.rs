@@ -1,4 +1,4 @@
-//! Finding items, and keeping which one is chosen.
+//! Finding items.
 
 use std::ops::Range;
 use viewr::egui::{Id, Ui};
@@ -28,12 +28,4 @@ pub(crate) fn first(places: Range<usize>, holds: impl Fn(usize) -> bool) -> usiz
         if holds(middle) { low = middle + 1 } else { high = middle }
     }
     low
-}
-
-/// Chooses something, or nothing, where the app lets the user choose. Returns whether that is something else.
-pub(crate) fn choose<K: PartialEq>(key: Option<K>, selected: &mut Option<&mut Option<K>>) -> bool {
-    let Some(selected) = selected else { return false };
-    let other = **selected != key;
-    **selected = key;
-    other
 }

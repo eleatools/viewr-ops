@@ -2,25 +2,21 @@
 
 mod layout;
 
-use super::{Overrides, ViewResponse};
-use crate::shared::{
-    Controls, DataColors, choose,
-    controls::{pressed, steps},
-    draw::{
-        self, HAIRLINE, STATUSES, dense, free_width, inside, one_line, row_height, severity, small_font, status_mark, tell, text_at, usable,
-    },
-    menu::{Items, asked, menu},
-    sizes::{Change, sizes},
-    zoom,
-};
+use super::ViewResponse;
+use crate::shared::draw::{STATUSES, severity, status_mark};
 use layout::Places;
 use std::{
     hash::Hash,
     sync::{Arc, Mutex, PoisonError},
 };
 use viewr::{
-    Status, Theme,
+    DataColors, Status, Theme,
     egui::{Color32, CursorIcon, Galley, Id, PointerButton, Pos2, Rect, Role, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
+};
+use viewr_kit::{
+    Camera, Change, Controls, Items, Overrides, Plane, asked, choose, controls,
+    draw::{self, HAIRLINE, dense, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, pressed, sizes, view,
 };
 
 /// The height without anything that says otherwise, comfortable and compact, and the least.
@@ -36,10 +32,8 @@ const BETWEEN: f32 = 14.0;
 /// The most names that are drawn.
 const MOST_NAMES: usize = 300;
 /// How far the zoom goes, and how far it goes by itself to show everything.
-const ZOOMS: std::ops::RangeInclusive<f32> = 0.02..=6.0;
-const LARGEST_FIT: f32 = 1.3;
-/// How much a press of a key magnifies.
-const PRESS: f32 = 1.4;
+const ZOOMS: std::ops::RangeInclusive<f64> = 0.02..=6.0;
+const LARGEST_FIT: f64 = 1.3;
 /// The size of the loop of what links to itself.
 const LOOP: f32 = 9.0;
 /// How strong the colour is of what has nothing to do with the chosen node.
@@ -265,39 +259,16 @@ impl<'a, K> Graph<'a, K> {
     }
 }
 
-/// The part of the plane that is shown: what is in the middle, and how much it is magnified.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Camera {
-    middle: Pos2,
-    zoom: f32,
-}
+/// The node that the pointer has taken hold of, and how far its middle is from there.
+type Held<K> = Option<(K, Vec2)>;
 
-impl Camera {
-    /// One that shows everything.
-    fn on(bounds: Rect, view: Rect, edges: f32) -> Self {
-        let room = (view.size() - Vec2::splat(2.0 * edges)).max(Vec2::splat(1.0));
-        let size = bounds.size().max(Vec2::splat(1.0));
-        Self { middle: bounds.center(), zoom: (room / size).min_elem().clamp(*ZOOMS.start(), LARGEST_FIT) }
-    }
-    fn place(self, at: Pos2, view: Rect) -> Pos2 {
-        view.center() + (at - self.middle) * self.zoom
-    }
-    fn plane(self, at: Pos2, view: Rect) -> Pos2 {
-        self.middle + (at - view.center()) / self.zoom
-    }
-    fn zoomed(self, by: f32, about: Pos2, view: Rect) -> Self {
-        let fixed = self.plane(about, view);
-        let zoom = (self.zoom * by).clamp(*ZOOMS.start(), *ZOOMS.end());
-        Self { middle: fixed - (about - view.center()) / zoom, zoom }
-    }
+/// A place of the layout for the camera, and the other way round for what is here on the screen.
+fn flat(at: Pos2) -> [f64; 2] {
+    [at.x, at.y].map(f64::from)
 }
-
-/// What the pointer has taken hold of: a node, or the plane at one of its points.
-#[derive(Debug, Clone)]
-enum Held<K> {
-    /// By its key, as its place changes when others come and go.
-    Node(K, Vec2),
-    Plane(Pos2),
+fn on(camera: Camera, at: Pos2, view: Rect) -> Pos2 {
+    let [x, y] = camera.plane(at, view);
+    pos2(x as f32, y as f32)
 }
 
 impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
@@ -311,7 +282,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         let (s, c) = (GraphSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
         let width = free_width(ui, t.scaled(LEAST));
         let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(t.scaled(LEAST));
-        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &small_font(t)) + t.scaled(s.name_gap) };
+        let legend = if self.kinds.is_empty() { 0.0 } else { row_height(ui, &t.small_font()) + t.scaled(s.name_gap) };
         let (_, outer) = ui.allocate_space(vec2(width, height));
         let view = outer.with_min_y(outer.top() + legend);
         let r = ui.interact(view, id, c.sense(true));
@@ -329,57 +300,49 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
 
         let camera_id = id.with("camera");
         let own: Option<Camera> = ui.data(|d| d.get_temp(camera_id)).unwrap_or_default();
-        let fit = Camera::on(places.bounds(), view, t.scaled(s.edges));
+        let bounds = places.bounds();
+        let edges = t.scaled(s.edges).min(view.size().min_elem() / 2.0);
+        let mut plane = Plane::new(view.shrink(edges), flat(bounds.min), flat(bounds.max), ZOOMS);
+        plane.view = view;
+        plane.fit.zoom = plane.fit.zoom.min(LARGEST_FIT);
+        let fit = plane.fit;
         let mut camera = own;
-        let size = |camera: Camera| t.scaled(s.node) * camera.zoom.clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
+        let size = |camera: Camera| t.scaled(s.node) * (camera.zoom as f32).clamp(*NODE_SIZES.start(), *NODE_SIZES.end());
         let near = |places: &Places<K>, camera: Camera, at: Pos2| {
-            nearest(places.at.iter().map(|place| camera.place(*place, view)), at, size(camera) + t.scaled(REACH))
+            nearest(places.at.iter().map(|place| camera.place(flat(*place), view)), at, size(camera) + t.scaled(REACH))
         };
 
-        // Dragging a node, or everything.
-        let held_id = id.with("held");
+        // Dragging a node, which is known by its key, as its place changes when others come and go.
+        let held_id = id.with("held node");
         if r.drag_started_by(PointerButton::Primary)
             && let Some(from) = ui.input(|i| i.pointer.press_origin())
         {
             let now = camera.unwrap_or(fit);
-            let held = near(&places, now, from)
-                .map_or(Held::Plane(now.plane(from, view)), |i| Held::Node(keys[i].clone(), places.at[i] - now.plane(from, view)));
-            ui.data_mut(|d| d.insert_temp(held_id, held));
+            let held = near(&places, now, from).map(|i| (keys[i].clone(), places.at[i] - on(now, from, view)));
+            ui.data_mut(|d| d.insert_temp::<Held<K>>(held_id, held));
         }
-        if r.dragged_by(PointerButton::Primary)
-            && let (Some(held), Some(at)) = (ui.data(|d| d.get_temp::<Held<K>>(held_id)), r.interact_pointer_pos())
-        {
-            // From here on it stays, rather than fitting everything again after a change.
+        let held = if r.dragged_by(PointerButton::Primary) { ui.data(|d| d.get_temp::<Held<K>>(held_id)).flatten() } else { None };
+        if let (Some((key, off)), Some(at)) = (&held, r.interact_pointer_pos()) {
+            // From here on the camera stays, rather than fitting everything again after a change.
             let now = camera.unwrap_or(fit);
             camera = Some(now);
-            match held {
-                Held::Node(key, off) => {
-                    if let Some(i) = keys.iter().position(|k| *k == key) {
-                        places.hold(i, now.plane(at, view) + off);
-                    }
-                }
-                Held::Plane(point) => camera = Some(Camera { middle: point - (at - view.center()) / now.zoom, ..now }),
+            if let Some(i) = keys.iter().position(|k| k == key) {
+                places.hold(i, on(now, at, view) + *off);
             }
         }
-        let pinch = zoom::pinch(ui, &c, &r) as f32;
-        if pinch != 1.0
-            && let Some(at) = r.hover_pos()
-        {
-            camera = Some(camera.unwrap_or(fit).zoomed(pinch, at, view));
-        }
+        camera = plane.navigate(ui, &c, &r, camera, held.is_none(), false);
 
         let known: Option<K> = ui.data(|d| d.get_temp(id.with("known"))).unwrap_or_default();
         let mut show = chosen.map(|i| &keys[i]) != known.as_ref();
         if c.focused(ui, &r, true, true) {
-            let (moves, zoomed, home, enter) = ui.input_mut(|i| {
+            let (moves, enter) = ui.input_mut(|i| {
                 let directions = [(&c.right, Vec2::RIGHT), (&c.left, Vec2::LEFT), (&c.down, Vec2::DOWN), (&c.up, Vec2::UP)];
                 let moves: Vec<_> = directions.into_iter().flat_map(|(keys, to)| std::iter::repeat_n(to, pressed(i, keys))).collect();
-                let zoomed = if c.zoom { steps(i, &c.zoom_in, &c.zoom_out) } else { 0 };
-                (moves, zoomed, pressed(i, &c.everything) > 0, pressed(i, &c.open) > 0)
+                (moves, pressed(i, &c.open) > 0)
             });
             if self.selected.is_some() && !moves.is_empty() {
                 for to in moves {
-                    let from = chosen.map_or(camera.unwrap_or(fit).middle, |i| places.at[i]);
+                    let from = chosen.map_or(on(camera.unwrap_or(fit), view.center(), view), |i| places.at[i]);
                     let next = towards(&places.at, from, to, chosen);
                     if next.is_some() || chosen.is_none() {
                         chosen = next.or((self.count > 0).then_some(0));
@@ -387,12 +350,6 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
                     }
                 }
                 out.selected |= choose(chosen.map(|i| keys[i].clone()), &mut self.selected);
-            }
-            if zoomed != 0 {
-                camera = Some(camera.unwrap_or(fit).zoomed(PRESS.powi(zoomed), view.center(), view));
-            }
-            if home {
-                camera = None;
             }
             if enter {
                 out.opened = chosen.map(|i| keys[i].clone());
@@ -423,9 +380,9 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         }
         // What was chosen by the app or the keys is brought into view.
         if let (Some(i), Some(now), true) = (chosen, camera, show)
-            && !view.shrink(t.scaled(s.edges).min(view.size().min_elem() / 4.0)).contains(now.place(places.at[i], view))
+            && !view.shrink(t.scaled(s.edges).min(view.size().min_elem() / 4.0)).contains(now.place(flat(places.at[i]), view))
         {
-            camera = Some(Camera { middle: places.at[i], ..now });
+            camera = Some(Camera { middle: flat(places.at[i]), ..now });
         }
         ui.data_mut(|d| {
             d.insert_temp(id.with("known"), chosen.map(|i| keys[i].clone()));
@@ -443,7 +400,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
             return out;
         }
         let camera = camera.unwrap_or(fit);
-        let at: Vec<_> = places.at.iter().map(|at| camera.place(*at, view)).collect();
+        let at: Vec<_> = places.at.iter().map(|at| camera.place(flat(*at), view)).collect();
         drop(places);
 
         let pointer = r.hover_pos().filter(|_| !r.dragged());
@@ -620,7 +577,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
         size: f32,
         links: &[(usize, usize)],
     ) -> Vec<Name> {
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let mut shown: Vec<_> = self.shown(ui, at, size).collect();
         let mut taken: Vec<_> = shown.iter().map(|i| Rect::from_center_size(at[*i], Vec2::splat(2.0 * size))).collect();
         let mut degree = vec![0_usize; self.count];
@@ -644,7 +601,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Graph<'_, K> {
     }
 
     fn legend(&self, ui: &Ui, t: &Theme, s: &GraphSizes, outer: Rect) {
-        let (small, colors) = (small_font(t), DataColors::new(t));
+        let (small, colors) = (t.small_font(), DataColors::new(t));
         let (mut left, middle) = (outer.left(), outer.top() + row_height(ui, &small) / 2.0);
         let mark = t.scaled(s.node) * 0.6;
         for (i, kind) in self.kinds.iter().enumerate() {

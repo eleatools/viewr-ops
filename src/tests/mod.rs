@@ -1,8 +1,6 @@
 //! Checks of the shared parts, and of the views across themes, drawn without a window. Here is what they share.
 
 mod activity_bar;
-mod axis;
-mod colors;
 mod diff;
 mod graph;
 mod hex_view;
@@ -13,12 +11,11 @@ mod own;
 mod robust;
 mod scroll;
 mod sequence;
-mod span;
 mod stream;
 mod timeline;
 mod tree_table;
 
-use crate::{shared::*, *};
+use crate::*;
 use viewr::{
     Palette, Style, Theme,
     egui::{

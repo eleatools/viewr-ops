@@ -54,7 +54,7 @@
 //!
 //! The theme of your app is that of the views too, as set with [`viewr::install`], or with [`viewr::follow_system`] to be light or dark like
 //! the system. A view can also have its own `style`, `palette` and `accent`. Everything else in [viewr] works beside the views, and
-//! [`DataColors`] gives colours for data that suit the theme.
+//! [`viewr::DataColors`] gives colours for data that suit the theme.
 
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
@@ -62,10 +62,11 @@
 mod shared;
 mod views;
 
-pub use shared::{Axis, AxisPart, Controls, DataColors, Span};
 pub use viewr;
+#[doc(no_inline)]
+pub use viewr_kit::{Axis, AxisPart, Controls, Extremes, Span};
 pub use views::{
-    ActivityBar, ActivityBarSizes, Diff, DiffSizes, Events, Extremes, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart,
+    ActivityBar, ActivityBarSizes, Diff, DiffSizes, Events, Graph, GraphSizes, HexView, HexViewSizes, Lane, Line, LineChart,
     LineChartResponse, LineChartSizes, Link, Matrix, MatrixSizes, Region, Sequence, SequenceSizes, Stream, StreamSizes, Threshold,
     Timeline, TimelineResponse, TimelineSizes, TreeRow, TreeTable, TreeTableResponse, TreeTableSizes, ViewResponse,
 };

@@ -14,11 +14,12 @@ exclude = [".github"]
 
 [dependencies]
 # Without its fonts: whether to bundle them is for the app to say.
-viewr = { version = "0.2.7", default-features = false }
+viewr = { version = "0.2.8", default-features = false }
+viewr-kit = "0.1"
 
 [dev-dependencies]
 eframe = "0.38"
-viewr = { version = "0.2.7", features = ["fonts"] }
+viewr = { version = "0.2.8", features = ["fonts"] }
 
 # Interfaces are slow to use without any optimisation.
 [profile.dev]

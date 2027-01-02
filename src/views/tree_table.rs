@@ -1,10 +1,5 @@
 //! A table of nested rows.
 
-use super::Overrides;
-use crate::shared::{
-    draw::{keep_arrows, usable},
-    sizes::{Change, sizes},
-};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Debug,
@@ -15,6 +10,7 @@ use viewr::{
     Column, Highlight, Sort, Table, TableRow, Theme,
     egui::{CursorIcon, Id, Key, Modifiers, Rect, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
 };
+use viewr_kit::{Change, Overrides, draw::usable, keep_arrows, sizes, view};
 
 /// The most levels that are further in.
 const DEEPEST: usize = 24;

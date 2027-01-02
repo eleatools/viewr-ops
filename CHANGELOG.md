@@ -2,6 +2,14 @@
 
 What changes for apps that use viewr-ops, the newest version first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a new second number (0.1 to 0.2) can need changes in your app, and a new third number does not.
 
+## Unreleased
+
+Apps that use `viewr_ops::DataColors` have to take it from viewr. Nothing else needs changes.
+
+- **`DataColors`:** it is in viewr now. Use `viewr::DataColors`, which is otherwise the same, in place of `viewr_ops::DataColors`.
+- **viewr-kit:** what the views are made of, such as axes, zooming and summaries, is a crate of its own, [viewr-kit](https://github.com/eleatools/viewr-kit), to build your own views with.
+- **viewr:** 0.2.8 or newer.
+
 ## 0.2.0 (2027-01-01)
 
 The keys that an app gives a `TreeTable` now have to be `Hash` and `Debug` too. Numbers and texts are, and other types can derive them. Nothing else needs changes.

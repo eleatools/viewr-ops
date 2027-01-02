@@ -58,7 +58,7 @@ let dark = Theme::new(Style::SOFT, Palette::TEAL_DARK);
 viewr::follow_system(ctx, light, dark);
 ```
 
-Everything else in viewr works beside the views: put them in a `Card` or a `Split`, and add its buttons, forms, menus and dialogs. `DataColors` gives colours for series and amounts that suit the theme.
+Everything else in viewr works beside the views: put them in a `Card` or a `Split`, and add its buttons, forms, menus and dialogs. Its `DataColors` gives colours for series and amounts that suit the theme.
 
 ## Large data
 
@@ -98,7 +98,7 @@ All of their data is made up.
 
 ## Platforms
 
-Windows, macOS, Linux and the web, with Rust 1.96 or newer. viewr is the only dependency. Its `fonts` feature, which bundles typefaces, is left for your app to choose; depending on `viewr` as above turns it on.
+Windows, macOS, Linux and the web, with Rust 1.96 or newer. It depends on viewr and on [viewr-kit](https://github.com/eleatools/viewr-kit), the parts that the views are made of, which you can also build your own with. The `fonts` feature of viewr, which bundles typefaces, is left for your app to choose; depending on `viewr` as above turns it on.
 
 ## Licence
 

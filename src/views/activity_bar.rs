@@ -1,14 +1,5 @@
 //! Activity over time, in a strip to choose a range on.
 
-use super::Overrides;
-use crate::shared::{
-    Axis, Controls, Ruler, Scale, Span,
-    draw::{HAIRLINE, dense, free_width, tell, usable},
-    grouped,
-    menu::{Items, asked, menu},
-    sizes::{Change, sizes},
-    zoom,
-};
 use std::sync::Arc;
 use viewr::{
     Theme,
@@ -16,6 +7,11 @@ use viewr::{
         Color32, CursorIcon, Mesh, PointerButton, Pos2, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, pos2,
         vec2,
     },
+};
+use viewr_kit::{
+    Axis, Change, Controls, Items, Overrides, Ruler, Scale, Span, asked, controls,
+    draw::{HAIRLINE, dense, free_width, tell, usable},
+    grouped, menu, sizes, view, zoom,
 };
 
 /// The height of the strip without its axis, comfortable and compact, and the narrowest it gets.

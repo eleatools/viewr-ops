@@ -1,7 +1,8 @@
 //! Where the events of a lane are, worked out once and asked for in every frame.
 
-use crate::shared::{Fold, Levels, Scale, Span, draw::severity, first};
+use crate::shared::{draw::severity, first};
 use viewr::Status;
+use viewr_kit::{Fold, Levels, Scale, Span};
 
 /// The most rows that events of a lane are spread over. What overlaps even then shares the last one.
 const ROWS: usize = 6;

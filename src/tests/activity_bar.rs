@@ -256,31 +256,11 @@ fn the_zone_is_always_shown_and_the_date_once() {
         }
         texts(&shapes)
     };
-    let evening = shown(20 * HOUR, 23 * HOUR);
+    let evening = shown(20 * Axis::HOUR, 23 * Axis::HOUR);
     assert_eq!(evening[0], "1970-01-01 UTC", "{evening:?}");
-    let night = shown(20 * HOUR, 28 * HOUR);
+    let night = shown(20 * Axis::HOUR, 28 * Axis::HOUR);
     assert!(night[0] == "UTC" && night.contains(&"1970-01-02".to_owned()), "{night:?}");
-    let covered = shown(DAY - MINUTE, DAY + 3 * HOUR);
+    let covered = shown(Axis::DAY - Axis::MINUTE, Axis::DAY + 3 * Axis::HOUR);
     assert_eq!(covered[0], "1970-01-01 UTC", "midnight has no room: {covered:?}");
-    assert_eq!(shown(0, 30 * DAY)[0], "UTC");
-}
-
-#[test]
-fn labels_are_evenly_spaced_however_wide_they_are() {
-    let ctx = with(Theme::default());
-    let top = i128::from(u64::MAX) + 1;
-    for width in (120..=1000).step_by(7) {
-        for (axis, span) in [
-            (Axis::addresses(), Span::new(top - 0x1_0000, top)),
-            (Axis::addresses(), Span::new(0x7fff_0000_1234, 0x7fff_0000_5678)),
-            (Axis::positions(), Span::new(0, 123_456_789)),
-            (Axis::elapsed(), Span::new(0, 95 * MINUTE)),
-        ] {
-            frame(&ctx, 0.0, vec![], |ui| {
-                let places = Ruler::new(ui, &viewr::theme(ui), &axis, Scale { span, left: 0.0, right: width as f32 }).places();
-                let apart: Vec<_> = places.windows(2).map(|p| p[1] - p[0]).collect();
-                assert!(!places.is_empty() && apart.iter().all(|a| (a - apart[0]).abs() < 0.1), "{width} {span:?} {places:?}");
-            });
-        }
-    }
+    assert_eq!(shown(0, 30 * Axis::DAY)[0], "UTC");
 }

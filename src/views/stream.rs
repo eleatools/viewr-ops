@@ -1,17 +1,19 @@
 //! A live log.
 
-use super::{Overrides, ViewResponse};
+use super::ViewResponse;
 use crate::shared::{
-    Axis, Controls, MILLISECOND, Span,
-    draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, text_at, usable},
-    menu::{Items, menu},
+    draw::mono_font,
     rows::{Moved, Rows, widest, within},
-    sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
     Highlight, Status, Theme,
     egui::{Color32, Galley, Id, Rect, RichText, Role, Stroke, Ui, WidgetInfo, pos2, vec2},
+};
+use viewr_kit::{
+    Axis, Change, Controls, Items, Overrides, Span, controls,
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, sizes, view,
 };
 
 /// The height without anything that says otherwise, in lines.
@@ -273,7 +275,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let (s, c) = (StreamSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
+        let (p, small, mono) = (&t.palette, t.small_font(), mono_font(t));
         let row = (row_height(ui, &t.text_font()).max(row_height(ui, &mono)) + t.scaled(s.line_gap)).ceil();
         let head = if self.at.as_ref().is_some_and(|(axis, _)| axis.day(0).is_some()) { row } else { 0.0 };
         let width = free_width(ui, t.scaled(NARROWEST));
@@ -326,13 +328,13 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
 
     /// Draws the lines in view.
     fn lines(&self, ui: &mut Ui, t: &Theme, s: &StreamSizes, rows: &Rows<'_, K>, moved: &Moved<K>, selects: bool) {
-        let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
+        let (p, small, mono) = (&t.palette, t.small_font(), mono_font(t));
         let (view, row, r) = (moved.body, rows.height, &moved.r);
         let inside = inside(ui, view);
         let (ui, side, between) = (&inside, t.scaled(s.side), t.scaled(s.between));
         let (Range { start: first, end: last }, above) = moved.seen(rows);
         let times = self.at.as_ref().map(|(axis, at)| {
-            let time = |i| one_line(ui, &axis.time(at(i), MILLISECOND), mono.clone(), p.muted, view.width() / 2.0);
+            let time = |i| one_line(ui, &axis.time(at(i), Axis::MILLISECOND), mono.clone(), p.muted, view.width() / 2.0);
             (first..last).map(time).collect::<Vec<_>>()
         });
         let sources = self.source.as_ref().map(|source| {
@@ -384,7 +386,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Stream<'_, K> {
 
     /// A line in full, as it is copied.
     fn line(&self, i: usize) -> String {
-        let at = self.at.as_ref().map(|(axis, at)| axis.moment(at(i), MILLISECOND));
+        let at = self.at.as_ref().map(|(axis, at)| axis.moment(at(i), Axis::MILLISECOND));
         let source = self.source.as_ref().map(|source| source(i));
         [at, source, Some((self.text)(i))].into_iter().flatten().collect::<Vec<_>>().join("  ")
     }

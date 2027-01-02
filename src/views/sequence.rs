@@ -1,22 +1,20 @@
 //! Messages between participants, in order.
 
-use super::{Overrides, ViewResponse};
+use super::ViewResponse;
 use crate::shared::{
-    Axis, Controls, MILLISECOND, Span,
-    controls::steps,
-    draw::{
-        self, HAIRLINE, SERIOUS, free_height, free_width, inside, mono_font, one_line, row_height, severity, small_font, status_mark, tell,
-        text_at, usable,
-    },
-    menu::{Items, menu},
+    draw::{SERIOUS, mono_font, severity, status_mark},
     rows::{Moved, Rows, widest, within},
     scroll::{self, Extent},
-    sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
     Status, Theme,
     egui::{Color32, Galley, Id, Pos2, Rect, Role, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2},
+};
+use viewr_kit::{
+    Axis, Change, Controls, Items, Overrides, Span, controls,
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, sizes, steps, view,
 };
 
 /// The height without anything that says otherwise, in messages.
@@ -272,7 +270,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let (s, c) = (SequenceSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let line = row_height(ui, &small);
         let row = (line.max(row_height(ui, &mono_font(t))) + t.scaled(s.arrow) + t.scaled(s.row_gap)).ceil();
         let head = (line + t.scaled(s.row_gap)).ceil();
@@ -286,7 +284,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
         let day = |i: usize| self.at.as_ref().and_then(|(axis, at)| axis.day(at(i)));
         let mut times = 0.0_f32;
         if let (Some((axis, at)), false) = (&self.at, shown.is_empty()) {
-            let texts = [shown.start, shown.end - 1].map(|i| (axis.time(at(i), MILLISECOND), mono_font(t)));
+            let texts = [shown.start, shown.end - 1].map(|i| (axis.time(at(i), Axis::MILLISECOND), mono_font(t)));
             for (text, font) in texts.into_iter().chain(day(shown.start).map(|day| (day, small.clone()))) {
                 times = times.max(one_line(ui, &text, font, p.muted, width / 2.0).size().x);
             }
@@ -387,7 +385,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
 
     /// Draws the names above.
     fn names(&self, ui: &mut Ui, t: &Theme, s: &SequenceSizes, columns: Columns, head: f32) {
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let inside = inside(ui, columns.view);
         let top = columns.view.top();
         for i in columns.seen(self.participants) {
@@ -430,7 +428,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
             if let Some((axis, at)) = &self.at {
                 let left = body.left() + t.scaled(s.side);
                 let room = (columns.view.left() - left - t.scaled(s.between)).max(0.0);
-                text_at(&behind, pos2(left, rect.center().y), &axis.time(at(i), MILLISECOND), mono_font(t), p.muted, room);
+                text_at(&behind, pos2(left, rect.center().y), &axis.time(at(i), Axis::MILLISECOND), mono_font(t), p.muted, room);
             }
             let drawn = self.message_in(&front, t, s, columns, rect, i);
             labels.extend(drawn.over);
@@ -461,7 +459,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Sequence<'_, K> {
     /// Draws a message in its row.
     fn message_in(&self, ui: &Ui, t: &Theme, s: &SequenceSizes, columns: Columns, row: Rect, i: usize) -> Drawn {
         let Some((from, to)) = self.ends(i) else { return Drawn::default() };
-        let (p, small, painter) = (&t.palette, small_font(t), ui.painter());
+        let (p, small, painter) = (&t.palette, t.small_font(), ui.painter());
         let status = self.status.as_ref().and_then(|status| status(i));
         let color = self.color.as_ref().and_then(|color| color(i)).unwrap_or(status.map_or(p.muted, |s| s.color(t)));
         let (stroke, head) = (Stroke::new(t.scaled(s.line), color), t.scaled(s.arrow));

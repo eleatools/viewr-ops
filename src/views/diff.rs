@@ -1,17 +1,19 @@
 //! Two versions of a text beside each other.
 
-use super::{Overrides, ViewResponse};
+use super::ViewResponse;
 use crate::shared::{
-    Controls,
-    draw::{self, HAIRLINE, free_height, free_width, inside, mono_font, one_line, row_height, small_font, tell, text_at, usable},
-    menu::{Items, menu},
+    draw::mono_font,
     rows::{Moved, Rows, widest},
-    sizes::{Change, sizes},
 };
 use std::{ops::Range, sync::Arc};
 use viewr::{
     Highlight, Theme,
     egui::{Id, Rect, RichText, Role, Stroke, Ui, WidgetInfo, pos2, vec2},
+};
+use viewr_kit::{
+    Change, Controls, Items, Overrides, controls,
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, sizes, view,
 };
 
 /// The height without anything that says otherwise, in lines.
@@ -208,7 +210,7 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Diff<'_, K> {
 
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<K> {
         let (s, c) = (DiffSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let row = (row_height(ui, &mono_font(t)).max(row_height(ui, &small)) + t.scaled(s.line_gap)).ceil();
         let head = if self.names.iter().all(String::is_empty) { 0.0 } else { row };
         let width = free_width(ui, t.scaled(NARROWEST));
@@ -303,12 +305,12 @@ impl<K: PartialEq + Clone + Send + Sync + 'static> Diff<'_, K> {
     }
     /// What is written where lines are left out, which needs no words.
     fn gap(&self, i: usize) -> String {
-        self.left_out(i).map_or_else(|| "…".to_owned(), |lines| format!("… {} …", crate::shared::grouped(lines as u128)))
+        self.left_out(i).map_or_else(|| "…".to_owned(), |lines| format!("… {} …", viewr_kit::grouped(lines as u128)))
     }
 
     /// Draws the rows in view.
     fn rows(&self, ui: &mut Ui, t: &Theme, s: &DiffSizes, rows: &Rows<'_, K>, moved: &Moved<K>, selects: bool) {
-        let (p, small, mono) = (&t.palette, small_font(t), mono_font(t));
+        let (p, small, mono) = (&t.palette, t.small_font(), mono_font(t));
         let (view, height) = (moved.body, rows.height);
         let (side, between) = (t.scaled(s.side), t.scaled(s.between));
         let inner = inside(ui, view);

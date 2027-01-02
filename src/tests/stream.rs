@@ -38,7 +38,8 @@ impl App {
         let Self { ctx, count, dropped, chosen, range, last, .. } = self;
         let texts = texts(&frame(ctx, time, input, |ui| {
             let (dropped, count) = (*dropped, *count);
-            let stream = Stream::new(count, |i| format!("line {}", i + dropped)).at(Axis::elapsed(), |i| (i + dropped) as i128 * SECOND);
+            let stream =
+                Stream::new(count, |i| format!("line {}", i + dropped)).at(Axis::elapsed(), |i| (i + dropped) as i128 * Axis::SECOND);
             *last = Some(stream.dropped(dropped).range(*range).select(chosen).height(ROWS).show(ui));
         }));
         texts.into_iter().filter(|t| t.starts_with("line") || t.starts_with('↓')).collect()
@@ -121,9 +122,9 @@ fn a_line_that_the_app_chose_is_brought_into_view_once() {
 #[test]
 fn only_the_lines_in_a_range_are_shown() {
     let mut app = App::new(100_000);
-    app.range = Some(Span::new(500 * SECOND, 503 * SECOND));
+    app.range = Some(Span::new(500 * Axis::SECOND, 503 * Axis::SECOND));
     assert_eq!(app.frame(vec![]), ["line 500", "line 501", "line 502"]);
-    app.range = Some(Span::new(-5 * SECOND, 0));
+    app.range = Some(Span::new(-5 * Axis::SECOND, 0));
     assert!(app.frame(vec![]).is_empty());
 }
 
@@ -136,7 +137,7 @@ fn a_chosen_line_is_copied_in_full() {
     let input = RawInput { time: Some(app.time + 1.0), events: vec![Event::Copy], ..Default::default() };
     let chosen = &mut app.chosen;
     let mut out = ctx.run_ui(input, |ui| {
-        let stream = Stream::new(100, |i| format!("line {i}\nmore")).at(Axis::elapsed(), |i| i as i128 * SECOND).source(|_| "host");
+        let stream = Stream::new(100, |i| format!("line {i}\nmore")).at(Axis::elapsed(), |i| i as i128 * Axis::SECOND).source(|_| "host");
         _ = stream.select(chosen).height(ROWS).show(ui);
     });
     out.textures_delta.clear();

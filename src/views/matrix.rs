@@ -1,25 +1,23 @@
 //! A heat map.
 
-use super::{Overrides, ViewResponse};
+use super::ViewResponse;
 use crate::shared::{
-    DataColors, choose,
-    controls::{Controls, pressed, steps},
-    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, small_font, tell, text_at, usable},
-    menu::{Items, asked, menu},
-    number, readable_on,
+    draw::readable_on,
     scroll::{self, Extent},
-    sizes::{Change, sizes},
 };
 use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{Color32, Id, Mesh, Rect, Role, Shape, Stroke, Ui, WidgetInfo, emath::Numeric, epaint::TextShape, pos2, vec2},
 };
+use viewr_kit::{
+    Change, ColorScale, Controls, Items, Overrides, ValueAxis, asked, choose, controls,
+    draw::{self, HAIRLINE, free_height, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, pressed, sizes, steps, view,
+};
 
 /// No cell is narrower than this, or there would be more of them on a screen than can be drawn in time.
 const LEAST: f32 = 4.0;
-/// In how many steps the scale of colours is drawn.
-const STEPS: usize = 24;
 /// The most height without anything that says otherwise, in rows.
 const ROWS: f32 = 16.0;
 
@@ -213,32 +211,10 @@ impl<'a> Matrix<'a> {
         if ends.0 == ends.1 { (ends.0, ends.0 + 1.0) } else { (ends.0.min(ends.1), ends.0.max(ends.1)) }
     }
 
-    /// How far an amount is from the least to the most.
-    fn part(amount: f64, (low, high): (f64, f64)) -> f32 {
-        // Halved, as the difference between the largest numbers is no number.
-        ((amount / 2.0 - low / 2.0) / (high / 2.0 - low / 2.0)).clamp(0.0, 1.0) as f32
-    }
-
-    fn heat(&self, colors: &DataColors, amount: f64, ends: (f64, f64)) -> Color32 {
-        self.color.as_ref().and_then(|color| color(amount)).unwrap_or_else(|| colors.heat(Self::part(amount, ends)))
-    }
-
-    fn write(&self, amount: f64, ends: (f64, f64)) -> String {
-        /// Amounts that are not whole are written to a hundredth of the difference between the least and the most.
-        const EXACT: f64 = 100.0;
-        self.values.as_ref().map_or_else(
-            || {
-                let step = if amount.fract() == 0.0 { 1.0 } else { 10_f64.powf(((ends.1 / EXACT - ends.0 / EXACT).log10()).floor()) };
-                number(amount, step)
-            },
-            |write| write(amount),
-        )
-    }
-
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> ViewResponse<(usize, usize)> {
         let mut out = ViewResponse { selected: false, opened: None };
         let (s, c) = (MatrixSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
+        let (p, small, line) = (&t.palette, t.small_font(), row_height(ui, &t.small_font()));
         let (rows, columns) = self.count;
         let none = rows == 0 || columns == 0;
         let high = t.scaled(s.cell_height).max(line + s.gap).round();
@@ -346,10 +322,15 @@ impl<'a> Matrix<'a> {
             d.insert_temp(known, chosen);
             d.insert_temp(id.with("at"), (l.top, l.left));
         });
-        let ends = self.ends();
+        let (low, high) = self.ends();
+        let (values, own) = (self.values.take(), self.color.take());
+        let amounts = ValueAxis::new(low, high);
+        let amounts = if let Some(write) = values { amounts.write(move |v, _| write(v)) } else { amounts };
+        let scale = ColorScale::new(t, amounts);
+        let scale = if let Some(color) = own { scale.own(color) } else { scale };
         let say = |(row, column): (usize, usize)| {
             let amount = (self.amount)(row, column);
-            let amount = if amount.is_finite() { self.write(amount, ends) } else { "–".to_owned() };
+            let amount = if amount.is_finite() { scale.text(amount) } else { "–".to_owned() };
             let names = [(self.rows)(row), (self.columns)(column)];
             let names: Vec<_> = names.into_iter().filter(|name| !name.is_empty()).collect();
             format!("{}\n{amount}", names.join(", "))
@@ -369,8 +350,9 @@ impl<'a> Matrix<'a> {
         let hovered = r.hover_pos().and_then(under);
         let lit = hovered.or(chosen);
         self.names(ui, t, &s, &l, outer, lit, turned);
-        self.cells(ui, t, &s, &l, ends, chosen);
-        self.scale(ui, t, &s, pos2(l.body.right(), outer.bottom() - line / 2.0), ends, l.body.width());
+        self.cells(ui, t, &s, &l, &scale, chosen);
+        let (size, right) = (vec2(t.scaled(s.scale_width), t.scaled(s.scale_height)), pos2(l.body.right(), outer.bottom() - line / 2.0));
+        scale.legend(ui, t, right, size, beside / 2.0, l.body.width());
         draw::focus(ui, t, &r, l.body);
         if let Some(at) = hovered {
             let mut here = r.clone();
@@ -383,7 +365,7 @@ impl<'a> Matrix<'a> {
 
     #[expect(clippy::too_many_arguments)]
     fn names(&self, ui: &mut Ui, t: &Theme, s: &MatrixSizes, l: &Layout, outer: Rect, lit: Option<(usize, usize)>, turned: bool) {
-        let (p, small, line) = (&t.palette, small_font(t), row_height(ui, &small_font(t)));
+        let (p, small, line) = (&t.palette, t.small_font(), row_height(ui, &t.small_font()));
         let color = |lit: bool| if lit { p.text } else { p.muted };
         let beside = t.scaled(s.beside);
         let side = inside(ui, Rect::from_x_y_ranges(outer.left()..=l.body.left(), l.body.y_range()));
@@ -413,8 +395,8 @@ impl<'a> Matrix<'a> {
         }
     }
 
-    fn cells(&self, ui: &mut Ui, t: &Theme, s: &MatrixSizes, l: &Layout, ends: (f64, f64), chosen: Option<(usize, usize)>) {
-        let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
+    fn cells(&self, ui: &mut Ui, t: &Theme, s: &MatrixSizes, l: &Layout, scale: &ColorScale<'_>, chosen: Option<(usize, usize)>) {
+        let (p, small) = (&t.palette, t.small_font());
         let inside = inside(ui, l.body);
         let painter = inside.painter();
         let mut texts = Vec::new();
@@ -429,10 +411,10 @@ impl<'a> Matrix<'a> {
                     painter.rect_stroke(rect, 0.0, Stroke::new(HAIRLINE, p.line), viewr::egui::StrokeKind::Inside);
                     continue;
                 }
-                let color = self.heat(&colors, amount, ends);
+                let color = scale.color(amount);
                 mesh.add_colored_rect(rect, color);
                 let on = readable_on(p, color);
-                texts.push((rect, painter.layout_no_wrap(self.write(amount, ends), small.clone(), on), on));
+                texts.push((rect, painter.layout_no_wrap(scale.text(amount), small.clone(), on), on));
             }
         }
         painter.add(Shape::mesh(mesh));
@@ -446,28 +428,5 @@ impl<'a> Matrix<'a> {
             let rect = l.rect(at).shrink(s.chosen / 2.0);
             painter.rect_stroke(rect, 0.0, Stroke::new(s.chosen, p.text), viewr::egui::StrokeKind::Middle);
         }
-    }
-
-    /// The colours from the least to the most, which end here.
-    fn scale(&self, ui: &Ui, t: &Theme, s: &MatrixSizes, right: viewr::egui::Pos2, ends: (f64, f64), room: f32) {
-        let (p, small, colors) = (&t.palette, small_font(t), DataColors::new(t));
-        let size = vec2(t.scaled(s.scale_width), t.scaled(s.scale_height));
-        let beside = t.scaled(s.beside) / 2.0;
-        let [low, high] = [ends.0, ends.1].map(|v| one_line(ui, &self.write(v, ends), small.clone(), p.muted, room / 3.0));
-        if low.size().x + high.size().x + size.x + 2.0 * beside > room {
-            return;
-        }
-        let at = pos2(right.x - high.size().x, right.y - high.size().y / 2.0);
-        ui.painter().galley(at, high, p.muted);
-        let bar = Rect::from_min_size(pos2(at.x - beside - size.x, right.y - size.y / 2.0), size);
-        let mut mesh = Mesh::default();
-        for i in 0..STEPS {
-            // Halved first, as the difference between the largest numbers is no number.
-            let amount = |i: usize| 2.0 * (ends.0 / 2.0 + (ends.1 / 2.0 - ends.0 / 2.0) * (i as f64 / (STEPS - 1) as f64));
-            let x = |i: usize| bar.left() + bar.width() * i as f32 / STEPS as f32;
-            mesh.add_colored_rect(Rect::from_x_y_ranges(x(i)..=x(i + 1), bar.y_range()), self.heat(&colors, amount(i), ends));
-        }
-        ui.painter().add(Shape::mesh(mesh));
-        ui.painter().galley(pos2(bar.left() - beside - low.size().x, at.y), low, p.muted);
     }
 }

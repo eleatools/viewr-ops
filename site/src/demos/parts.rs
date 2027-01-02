@@ -8,7 +8,7 @@ pub struct Part {
     pub name: &'static str,
     pub group: &'static str,
     pub about: &'static str,
-    /// Its pages in the documentation.
+    /// Its pages in the documentation, with the crate when that is not viewr-ops.
     pub reference: &'static [&'static str],
     pub demo: fn() -> Box<dyn Demo>,
     /// The view with its options in every way that changes the code.
@@ -37,14 +37,14 @@ pub const PARTS: [Part; 11] = [
         "Linked views",
         "Combined",
         Linked,
-        ["struct.ActivityBar", "struct.Timeline", "struct.Stream", "struct.Span"],
+        ["struct.ActivityBar", "struct.Timeline", "struct.Stream", "viewr_kit::struct.Span"],
         "Your app keeps one range and one selection, and gives them to every view. Drag over the bar at the top, or click an event, and the others follow."
     ),
     part!(
         "Activity bar",
         "Time",
         ActivityBarDemo,
-        ["struct.ActivityBar", "struct.Axis", "struct.Span"],
+        ["struct.ActivityBar", "viewr_kit::struct.Axis", "viewr_kit::struct.Span"],
         "An overview of activity, to choose a range on. Drag over it, then drag the range or its ends."
     ),
     part!(
@@ -58,7 +58,7 @@ pub const PARTS: [Part; 11] = [
         "Line chart",
         "Time",
         LineChartDemo,
-        ["struct.LineChart", "struct.Line", "struct.Threshold", "struct.Extremes"],
+        ["struct.LineChart", "struct.Line", "struct.Threshold", "viewr_kit::struct.Extremes"],
         "Metrics over time, with thresholds and gaps. Drag to move, and zoom with Ctrl and the wheel."
     ),
     part!(

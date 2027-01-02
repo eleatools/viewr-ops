@@ -1,7 +1,7 @@
 //! Scrolling, counted in rows. egui counts it in points, which are no longer exact some million rows down.
 
-use super::controls::{Controls, pressed};
 use viewr::egui::{Id, Rect, Role, Sense, Ui, WidgetInfo, lerp, remap_clamp};
+use viewr_kit::{Controls, pressed};
 
 /// The room of a bar beside what it scrolls.
 pub(crate) fn room(ui: &Ui) -> f32 {

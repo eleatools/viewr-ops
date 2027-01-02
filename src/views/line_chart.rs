@@ -1,19 +1,16 @@
 //! Metrics as lines, along time or positions.
 
-use super::Overrides;
-use crate::shared::{
-    Axis, Controls, DataColors, Fold, Levels, Ruler, Scale, Span, choose,
-    draw::{self, HAIRLINE, dense, free_width, inside, one_line, row_height, small_font, text_at, usable},
-    first,
-    menu::{Items, asked, menu},
-    number,
-    sizes::{Change, sizes},
-    zoom::{self, Shown},
-};
+use crate::shared::first;
 use std::sync::Arc;
 use viewr::{
-    Status, Theme,
+    DataColors, Status, Theme,
     egui::{Color32, Id, PointerButton, Rect, Role, Shape, Stroke, Ui, WidgetInfo, pos2, vec2},
+};
+use viewr_kit::{
+    Axis, Bounds, Change, Controls, Extremes, Fold, Items, Overrides, Ruler, Scale, Span, ValueAxis, ValueRuler, asked, choose, controls,
+    draw::{self, HAIRLINE, dense, free_width, inside, one_line, row_height, text_at, usable},
+    menu, sizes, view,
+    zoom::{self, Shown},
 };
 
 /// The height without the axis and the names, comfortable and compact.
@@ -25,56 +22,6 @@ const AROUND: f64 = 0.06;
 const LEAST_DASH: f32 = 1.0;
 /// How strong the line at the pointer is.
 const POINTER: f32 = 0.6;
-
-/// The lowest and highest values in every part of a long [`Line`], worked out once, so that millions of values draw as quickly as a few.
-/// Keep it beside the values, [`push`](Self::push) those added at the end, and make it anew after any other change.
-#[derive(Debug, Clone, Default)]
-pub struct Extremes(Levels<Range>);
-
-impl Extremes {
-    /// The extremes of this many values, given by their index.
-    pub fn new(count: usize, value: impl Fn(usize) -> f64) -> Self {
-        let mut out = Self::default();
-        (0..count).for_each(|i| out.push(value(i)));
-        out
-    }
-    /// Adds a value at the end.
-    pub fn push(&mut self, value: f64) {
-        self.0.push(Range::of(value));
-    }
-    /// How many values there are.
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-    /// Whether there are none.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-/// From the lowest to the highest of some values, and whether one of them is missing.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Range {
-    low: f64,
-    high: f64,
-    broken: bool,
-}
-
-impl Fold for Range {
-    const NONE: Self = Self { low: f64::INFINITY, high: f64::NEG_INFINITY, broken: false };
-    fn with(self, other: Self) -> Self {
-        Self { low: self.low.min(other.low), high: self.high.max(other.high), broken: self.broken || other.broken }
-    }
-}
-
-impl Range {
-    fn of(v: f64) -> Self {
-        if v.is_finite() { Self { low: v, high: v, broken: false } } else { Self { broken: true, ..Self::NONE } }
-    }
-    fn some(self) -> Option<Self> {
-        (self.low <= self.high).then_some(self)
-    }
-}
 
 /// A line of a [`LineChart`].
 #[must_use = "a line is drawn by a `LineChart`"]
@@ -122,10 +69,10 @@ impl<'a> Line<'a> {
     }
 
     /// The lowest and the highest from one place up to another.
-    fn range(&self, from: usize, to: usize) -> Range {
+    fn range(&self, from: usize, to: usize) -> Bounds {
         let known = self.extremes.map_or(0, |e| e.len().min(self.count)).clamp(from, to);
-        let folded = self.extremes.map_or(Range::NONE, |e| e.0.fold(from, known, |i| Range::of(self.value(i))));
-        (known..to).fold(folded, |all, i| all.with(Range::of(self.value(i))))
+        let folded = self.extremes.map_or(Bounds::NONE, |e| e.bounds(from, known, |i| self.value(i)));
+        (known..to).fold(folded, |all, i| all.with(Bounds::of(self.value(i))))
     }
 
     /// The places of the values in a span, and one more at either side for the line to come from and go to.
@@ -345,7 +292,7 @@ impl<'a> LineChart<'a> {
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> LineChartResponse {
         let mut out = LineChartResponse { moved: false, selected: false, hovered: None };
         let (s, c) = (LineChartSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let height = self.height.unwrap_or_else(|| dense(t, HEIGHT)).max(1.0);
         let above = row_height(ui, &small) + t.scaled(s.beside);
         let below = Ruler::height(ui, t);
@@ -355,12 +302,10 @@ impl<'a> LineChart<'a> {
         // The width of the values depends on what is in view, so it is taken from the range before the user moves it.
         let whole = self.all();
         let mut shown = Shown::new(ui, id, self.range.take());
-        let range = self.fitted(shown.range.unwrap_or(whole));
-        let marks = marks(range, height / t.scaled(s.marks_apart));
-        let texts: Vec<_> =
-            marks.iter().map(|(v, step)| (*v, one_line(ui, &self.write(*v, *step), small.clone(), p.muted, width / 2.0))).collect();
-        let widest = texts.iter().map(|(_, text)| text.size().x).fold(0.0, f32::max);
-        let side = self.side.unwrap_or((widest + t.scaled(s.beside)).ceil()).min(width / 2.0);
+        let values = self.fitted(shown.range.unwrap_or(whole));
+        let values = if let Some(write) = self.values.take() { values.write(move |v, _| write(v)) } else { values };
+        let marks = ValueRuler::new(ui, t, &values, height, t.scaled(s.marks_apart), width / 2.0);
+        let side = self.side.unwrap_or((marks.width() + t.scaled(s.beside)).ceil()).min(width / 2.0);
         let plot = Rect::from_min_max(outer.min + vec2(side, above), pos2(outer.right(), outer.top() + above + height));
 
         let r = ui.interact(plot, id, c.sense(true));
@@ -390,19 +335,11 @@ impl<'a> LineChart<'a> {
             return out;
         }
 
-        let y = |v: f64| {
-            let part = ((v - range.low) / (range.high - range.low)).clamp(-1.0, 2.0);
-            (f64::from(plot.bottom()) - part * f64::from(plot.height())) as f32
-        };
+        let y = |v: f64| values.place(v, plot.bottom(), plot.top());
         let ruler = Ruler::new(ui, t, &self.axis, scale);
         ruler.grid(ui, t, plot.y_range());
         let half = row_height(ui, &small) / 2.0;
-        for (v, text) in texts {
-            let at = y(v);
-            ui.painter().hline(plot.x_range(), at, Stroke::new(HAIRLINE, p.line));
-            let top = (at - half).clamp(outer.top() + above - half, plot.bottom() - half);
-            ui.painter().galley(pos2(plot.left() - t.scaled(s.beside) - text.size().x, top), text, p.muted);
-        }
+        marks.left(ui, t, &values, plot, t.scaled(s.beside));
         let colors = DataColors::new(t);
         let color = |i: usize| self.lines[i].color.unwrap_or_else(|| colors.series(i));
         {
@@ -441,7 +378,7 @@ impl<'a> LineChart<'a> {
             for (i, line) in self.lines.iter().enumerate() {
                 if let Some((at, value)) = line.last(at)
                     && scale.span.start() <= at
-                    && (range.low..=range.high).contains(&value)
+                    && (values.low()..=values.high()).contains(&value)
                 {
                     let radius = t.scaled(s.point);
                     ui.painter().circle(pos2(scale.x(at), y(value)), radius, color(i), Stroke::new(s.line, p.panel));
@@ -449,8 +386,8 @@ impl<'a> LineChart<'a> {
             }
         }
         // To a hundredth of what is in view.
-        let step = 10_f64.powf(((range.high - range.low) / 100.0).log10().floor());
-        self.names(ui, t, &s, outer.with_max_y(outer.top() + above), told, (scale, step), &color);
+        let step = 10_f64.powf((values.high() / 100.0 - values.low() / 100.0).log10().floor());
+        self.names(ui, t, &s, outer.with_max_y(outer.top() + above), told, (scale, &values, step), &color);
         ruler.draw(ui, t, plot.bottom());
         if self.lines.iter().all(|l| l.count == 0) {
             draw::nothing(ui, t, plot, &self.empty);
@@ -468,10 +405,10 @@ impl<'a> LineChart<'a> {
         s: &LineChartSizes,
         row: Rect,
         at: Option<i128>,
-        (scale, step): (Scale, f64),
+        (scale, values, step): (Scale, &ValueAxis<'_>, f64),
         color: &dyn Fn(usize) -> Color32,
     ) {
-        let (p, small, middle) = (&t.palette, small_font(t), row.top() + row_height(ui, &small_font(t)) / 2.0);
+        let (p, small, middle) = (&t.palette, t.small_font(), row.top() + row_height(ui, &t.small_font()) / 2.0);
         let mut right = row.right();
         // The time goes at the end, where it does not push the names around.
         if let Some(at) = at {
@@ -494,7 +431,7 @@ impl<'a> LineChart<'a> {
                 Some(at) => line.last(at).map(|(_, v)| v),
                 None => line.count.checked_sub(1).map(|i| line.value(i)).filter(|v| v.is_finite()),
             };
-            let value = value.map_or_else(|| "–".to_owned(), |v| self.write(v, step));
+            let value = value.map_or_else(|| "–".to_owned(), |v| values.text(v, step));
             left += text_at(ui, pos2(left, middle), &value, small.clone(), p.text, (right - left).max(0.0)) + t.scaled(s.between);
         }
     }
@@ -513,57 +450,30 @@ impl<'a> LineChart<'a> {
         Span::new(all.start().saturating_sub_unsigned(around), all.end().saturating_add_unsigned(around))
     }
 
-    /// The lowest and highest value to show, never the same.
-    fn fitted(&self, span: Span) -> Range {
+    /// From the lowest to the highest value to show.
+    fn fitted(&self, span: Span) -> ValueAxis<'a> {
         if let Some((a, b)) = self.between
             && a.is_finite()
             && b.is_finite()
             && a != b
         {
-            return Range { low: a.min(b), high: a.max(b), broken: false };
+            return ValueAxis::new(a, b);
         }
         let seen = |line: &Line<'_>| {
             let (from, to) = line.seen(span);
             line.range(from, to)
         };
         let lines = self.lines.iter().map(seen);
-        let all = lines.chain(self.thresholds.iter().map(|l| Range::of(l.value))).fold(Range::NONE, Fold::with);
-        let Some(all) = all.some() else { return Range { low: 0.0, high: 1.0, broken: false } };
+        let all = lines.chain(self.thresholds.iter().map(|l| Bounds::of(l.value))).fold(Bounds::NONE, Fold::with);
+        let Some(all) = all.some() else { return ValueAxis::new(0.0, 1.0) };
         // Halved first, as the difference between the largest numbers is no number.
         let half = all.high / 2.0 - all.low / 2.0;
         let around = if half > 0.0 { half * 2.0 * AROUND } else { (all.high.abs() * AROUND).max(1.0) };
         // What is never below 0 is not shown as if it could be.
         let low = if all.low >= 0.0 { (all.low - around).max(0.0) } else { all.low - around };
         let high = if all.high <= 0.0 && half > 0.0 { (all.high + around).min(0.0) } else { all.high + around };
-        let limit = f64::MAX / 4.0;
-        Range {
-            low: low.clamp(-limit, limit),
-            high: high.clamp(-limit, limit).max(low.clamp(-limit, limit) + f64::MIN_POSITIVE),
-            broken: false,
-        }
+        ValueAxis::new(low, high)
     }
-
-    fn write(&self, value: f64, step: f64) -> String {
-        self.values.as_ref().map_or_else(|| number(value, step), |write| write(value))
-    }
-}
-
-/// Round values to mark, at most about this many, each with how far apart they are.
-fn marks(range: Range, most: f32) -> Vec<(f64, f64)> {
-    const FEWEST: f32 = 2.0;
-    const MOST: f32 = 50.0;
-    let least = (range.high - range.low) / f64::from(most.clamp(FEWEST, MOST));
-    if !(least.is_normal() && least > 0.0) {
-        return vec![(range.low, 0.0)];
-    }
-    let ten = 10_f64.powf(least.log10().floor());
-    let step = [1.0, 2.0, 5.0, 10.0].map(|n| n * ten).into_iter().find(|s| *s >= least * 0.999).unwrap_or(10.0 * ten);
-    let (first, last) = ((range.low / step - 1e-6).ceil(), (range.high / step + 1e-6).floor());
-    // Far from 0, numbers may be too coarse to tell the marks apart.
-    let count = (last - first).clamp(0.0, f64::from(MOST)) as usize;
-    let mut out: Vec<_> = (0..=count).map(|i| ((first + i as f64) * step, step)).filter(|(v, _)| v.is_finite()).collect();
-    out.dedup_by(|a, b| a.0 == b.0);
-    out
 }
 
 /// Draws a line: through each value where they are far apart, otherwise from the lowest to the highest in each column of pixels.
@@ -606,7 +516,7 @@ fn draw_line(ui: &Ui, t: &Theme, s: &LineChartSizes, line: &Line<'_>, scale: Sca
         let all = line.range(at, next);
         let x = scale.x(first.max(scale.span.start()));
         // In the order that makes the line shortest: from where it comes to where it leaves.
-        if let Some(Range { low, high, broken }) = all.some() {
+        if let Some(Bounds { low, high, broken }) = all.some() {
             let (first, final_) = (line.value(at), line.value(next - 1));
             if !first.is_finite() {
                 end(&mut part);

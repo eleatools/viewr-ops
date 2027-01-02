@@ -4,8 +4,8 @@
 
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use viewr::{Card, Dropdown, Page, Palette, Style, Switch, Theme, install};
-use viewr_ops::{ActivityBar, Axis, DataColors, Span};
+use viewr::{Card, DataColors, Dropdown, Page, Palette, Style, Switch, Theme, install};
+use viewr_ops::{ActivityBar, Axis, Span};
 
 const SECOND: i128 = 1_000_000_000;
 const MINUTE: i128 = 60 * SECOND;

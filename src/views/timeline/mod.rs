@@ -4,25 +4,22 @@ mod events;
 
 pub use events::Events;
 
-use super::Overrides;
 use crate::shared::{
-    Axis, Controls, Ruler, Scale, Span, choose,
-    controls::{pressed, steps},
-    draw::{
-        self, HAIRLINE, ROUNDEST, SERIOUS, STATUSES, free_height, free_width, hatch, inside, one_line, row_height, small_font, status_mark,
-        tell, text_at, usable,
-    },
+    draw::{SERIOUS, STATUSES, hatch, status_mark},
     find,
-    menu::{Items, asked, menu},
     scroll::{self, Extent},
-    sizes::{Change, sizes},
-    zoom::{self, Shown},
 };
 use events::Found;
 use std::sync::Arc;
 use viewr::{
     Theme,
     egui::{Color32, CursorIcon, Id, PointerButton, Pos2, Rect, Role, Shape, Stroke, Ui, WidgetInfo, epaint::CubicBezierShape, pos2, vec2},
+};
+use viewr_kit::{
+    Axis, Change, Controls, Items, Overrides, Ruler, Scale, Span, asked, choose, controls,
+    draw::{self, HAIRLINE, ROUNDEST, free_height, free_width, inside, one_line, row_height, tell, text_at, usable},
+    menu, pressed, sizes, steps, view,
+    zoom::{self, Shown},
 };
 
 /// The least distance at which events are drawn apart.
@@ -305,7 +302,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
     fn draw(mut self, ui: &mut Ui, t: &Arc<Theme>, id: Id) -> TimelineResponse<K> {
         let mut out = TimelineResponse { moved: false, selected: false, opened: None };
         let (s, c) = (TimelineSizes::of(t, self.sizes.take()), std::mem::take(&mut self.controls));
-        let (p, small) = (&t.palette, small_font(t));
+        let (p, small) = (&t.palette, t.small_font());
         let (row, pad) = (t.scaled(s.row).max(row_height(ui, &small) + 2.0), t.scaled(s.lane));
         // Where each lane starts, and where the last one ends.
         let mut tops = vec![0.0_f32];
@@ -550,7 +547,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
         let beside = |text: &str| {
             let room = mark.room.min(seen.right() - rect.right()) - 2.0 * pad;
             if room > t.scaled(LABEL_ROOM) && rect.right() > seen.left() {
-                text_at(ui, pos2(rect.right() + pad, rect.center().y), text, small_font(t), p.muted, room);
+                text_at(ui, pos2(rect.right() + pad, rect.center().y), text, t.small_font(), p.muted, room);
             }
         };
         if found.count > 1 {
@@ -583,7 +580,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
             if room > t.scaled(LABEL_ROOM)
                 && let Some(label) = &lane.label
             {
-                text_at(ui, pos2(left, rect.center().y), &label(found.event), small_font(t), p.text, room);
+                text_at(ui, pos2(left, rect.center().y), &label(found.event), t.small_font(), p.text, room);
             }
         }
     }
@@ -651,7 +648,7 @@ impl<'a, K: PartialEq + Clone + Send + Sync + 'static> Timeline<'a, K> {
 
 /// How many events a mark stands for, written so that it needs no words.
 fn count(found: Found) -> String {
-    format!("× {}{}", crate::shared::grouped(found.count as u128), if found.more { "+" } else { "" })
+    format!("× {}{}", viewr_kit::grouped(found.count as u128), if found.more { "+" } else { "" })
 }
 
 /// Where an event is drawn, on a row with this middle.

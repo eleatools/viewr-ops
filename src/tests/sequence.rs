@@ -31,7 +31,8 @@ impl App {
         let Self { ctx, count, who, width, range, chosen, last, .. } = self;
         frame(ctx, self.time, input, |ui| {
             ui.set_max_width(*width);
-            let sequence = Sequence::new(who, *count, ends).label(|i| format!("message {i}")).at(Axis::elapsed(), |i| i as i128 * SECOND);
+            let sequence =
+                Sequence::new(who, *count, ends).label(|i| format!("message {i}")).at(Axis::elapsed(), |i| i as i128 * Axis::SECOND);
             *last = Some(sequence.range(*range).select(chosen).height(300.0).show(ui));
         })
     }
@@ -143,9 +144,9 @@ fn the_keys_choose_open_and_copy_and_go_to_the_end() {
 #[test]
 fn only_the_messages_in_a_range_are_shown() {
     let mut app = App::new(1000);
-    app.range = Some(Span::new(500 * SECOND, 503 * SECOND));
+    app.range = Some(Span::new(500 * Axis::SECOND, 503 * Axis::SECOND));
     assert_eq!(app.messages(), ["message 500", "message 501", "message 502"]);
-    app.range = Some(Span::new(-5 * SECOND, 0));
+    app.range = Some(Span::new(-5 * Axis::SECOND, 0));
     assert!(app.messages().is_empty());
 }
 
@@ -196,8 +197,8 @@ fn a_million_messages() {
     let start = std::time::Instant::now();
     for i in 0..50 {
         frame(&ctx, f64::from(i), vec![], |ui| {
-            let sequence = Sequence::new(&WHO, 1_000_000, ends).label(|i| i.to_string()).at(Axis::clock(), |i| i as i128 * SECOND);
-            _ = sequence.range(Some(Span::new(9 * SECOND, 900_000 * SECOND))).show(ui);
+            let sequence = Sequence::new(&WHO, 1_000_000, ends).label(|i| i.to_string()).at(Axis::clock(), |i| i as i128 * Axis::SECOND);
+            _ = sequence.range(Some(Span::new(9 * Axis::SECOND, 900_000 * Axis::SECOND))).show(ui);
         });
     }
     println!("a million messages: {:?} a frame", start.elapsed() / 50);

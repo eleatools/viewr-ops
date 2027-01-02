@@ -1,10 +1,7 @@
 //! Rows of the same height, one for each item: scrolling among them, and choosing one with the mouse and the keys.
 
 use super::{
-    Span, choose,
-    controls::{Controls, pressed},
-    find, first, grouped,
-    menu::{Items, asked},
+    find, first,
     scroll::{self, Extent},
 };
 use std::ops::Range;
@@ -12,6 +9,7 @@ use viewr::{
     Button, Theme,
     egui::{Align, Event, Id, Layout, Rect, Response, Shape, Stroke, Ui, UiBuilder},
 };
+use viewr_kit::{Controls, Items, Span, asked, choose, grouped, pressed};
 
 /// The space beside the button that goes to the end.
 const AWAY: f32 = 8.0;

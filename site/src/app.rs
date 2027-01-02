@@ -153,8 +153,8 @@ impl Site {
         let (about, reference, demo): (_, _, &mut dyn Demo) = match shown {
             Shown::Intro => return intro::show(ui, &mut self.look, self.demos[0].as_mut()),
             Shown::Theme => {
-                let about = "The views follow the theme of viewr: a style, a palette, a density and fonts. DataColors has colours for data that suit it, such as those of the lines, cells and nodes here.";
-                (about, &["struct.DataColors"][..], &mut self.look)
+                let about = "The views follow the theme of viewr: a style, a palette, a density and fonts. Its DataColors has colours for data that suit it, such as those of the lines, cells and nodes here.";
+                (about, &["viewr::struct.DataColors"][..], &mut self.look)
             }
             Shown::Part(i) => (PARTS[i].about, PARTS[i].reference, self.demos[i].as_mut()),
         };
@@ -164,7 +164,8 @@ impl Site {
             ui.weak("Reference:");
             for page in reference {
                 let name = page.split('.').next_back().unwrap_or_default();
-                link(ui, name, &format!("https://docs.rs/viewr-ops/latest/viewr_ops/{page}.html"));
+                let (of, page) = page.split_once("::").unwrap_or(("viewr_ops", page));
+                link(ui, name, &format!("https://docs.rs/{}/latest/{of}/{page}.html", of.replace('_', "-")));
             }
         });
         ui.add_space(theme(ui).gap());

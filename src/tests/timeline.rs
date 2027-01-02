@@ -1,5 +1,6 @@
 use super::*;
 use viewr::Status;
+use viewr_kit::Scale;
 
 /// Numbers that look random and are the same in every run.
 struct Dice(u64);
