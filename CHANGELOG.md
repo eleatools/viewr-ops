@@ -2,7 +2,7 @@
 
 What changes for apps that use viewr-ops, the newest version first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a new second number (0.1 to 0.2) can need changes in your app, and a new third number does not.
 
-## Unreleased
+## 0.3.0 (2027-01-02)
 
 Apps that use `viewr_ops::DataColors` have to take it from viewr. Nothing else needs changes.
 

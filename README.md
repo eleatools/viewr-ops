@@ -39,7 +39,7 @@ An app needs viewr-ops, viewr and [eframe](https://crates.io/crates/eframe), whi
 [dependencies]
 eframe = "0.38"
 viewr = "0.2"
-viewr-ops = "0.2"
+viewr-ops = "0.3"
 ```
 
 - **Your app keeps the data.** A view takes a count and a function that returns the item at an index. It only draws: collecting and parsing are up to your app.
